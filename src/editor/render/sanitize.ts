@@ -16,39 +16,54 @@ const ALLOWED_CLASS = new RegExp(
   `^(?:${HTML_POLICY.allowedClasses.map((glob) => glob.replace(/[.*+?^${}()|[\]\\]/g, (ch) => (ch === '*' ? '.*' : `\\${ch}`))).join('|')})$`,
 )
 
+/** How many nested iframe fallbacks are sanitized as HTML, sanitize-html's `MAX_IFRAME_FALLBACK_DEPTH`. */
+const MAX_IFRAME_FALLBACK_DEPTH = 8
+
 /**
  * `html` (raw HTML of a note) as a new DocumentFragment that holds only what `HTML_POLICY` allows,
  * the browser counterpart of the sanitize-html pass in `renderMarkdown`. The HTML is parsed in an inert
  * `<template>` (nothing loads or runs) and never assigned to a connected element; the result is built
  * from new nodes. A tag that is not allowed goes and its content stays, except for `nonTextTags`. A
- * relative `img` `src` or `a` `href` that passed the allow-list goes through `hooks`, whose results are
- * trusted as they are.
+ * browser's raw iframe text is sanitized as HTML up to 8 nested iframes and kept as text past that, as
+ * sanitize-html does. A relative `img` `src` or `a` `href` that passed the allow-list goes through `hooks`,
+ * whose results are trusted as they are.
  */
 export function sanitizeHtmlFragment(html: string, hooks: SanitizeHooks = {}): DocumentFragment {
+  return sanitizeAtDepth(html, hooks, 0)
+}
+
+/** `sanitizeHtmlFragment` inside `iframeDepth` iframe fallbacks. */
+function sanitizeAtDepth(html: string, hooks: SanitizeHooks, iframeDepth: number): DocumentFragment {
   const template = document.createElement('template')
   template.innerHTML = html
   const fragment = document.createDocumentFragment()
-  copyChildren(template.content, fragment, hooks)
+  copyChildren(template.content, fragment, hooks, iframeDepth)
   return fragment
 }
 
-function copyChildren(from: Node, to: Node, hooks: SanitizeHooks): void {
+function copyChildren(from: Node, to: Node, hooks: SanitizeHooks, iframeDepth: number): void {
   for (const node of from.childNodes) {
     if (node.nodeType === Node.TEXT_NODE) to.appendChild(document.createTextNode((node as Text).data))
-    else if (node.nodeType === Node.ELEMENT_NODE) copyElement(node as Element, to, hooks)
+    else if (node.nodeType === Node.ELEMENT_NODE) copyElement(node as Element, to, hooks, iframeDepth)
   }
 }
 
-function copyElement(element: Element, to: Node, hooks: SanitizeHooks): void {
+function copyElement(element: Element, to: Node, hooks: SanitizeHooks, iframeDepth: number): void {
   const tag = element.localName.toLowerCase()
   if (DROPPED_TAGS.has(tag)) return
   if (!ALLOWED_TAGS.has(tag)) {
-    // A template's children live in its `content`. A browser reads an iframe's children as raw text, which
-    // sanitize-html sanitizes as HTML; a parser that reads them as elements (happy-dom) leaves no text child.
-    if (tag === 'template') copyChildren((element as HTMLTemplateElement).content, to, hooks)
-    else if (tag === 'iframe' && element.childNodes.length === 1 && element.firstChild?.nodeType === Node.TEXT_NODE) {
-      to.appendChild(sanitizeHtmlFragment(element.textContent ?? '', hooks))
-    } else copyChildren(element, to, hooks)
+    // An HTML template's children live in its `content` (a `template` inside svg or math is a plain element).
+    // A browser reads an iframe's children as raw text, which sanitize-html sanitizes as HTML up to its depth
+    // cap; a parser that reads them as elements (happy-dom) leaves no text child.
+    if (element instanceof HTMLTemplateElement) copyChildren(element.content, to, hooks, iframeDepth)
+    else if (
+      tag === 'iframe' &&
+      iframeDepth < MAX_IFRAME_FALLBACK_DEPTH &&
+      element.childNodes.length === 1 &&
+      element.firstChild?.nodeType === Node.TEXT_NODE
+    ) {
+      to.appendChild(sanitizeAtDepth(element.textContent ?? '', hooks, iframeDepth + 1))
+    } else copyChildren(element, to, hooks, iframeDepth)
     return
   }
   if (tag === 'input' && element.getAttribute('type') !== HTML_POLICY.inputType) return
@@ -61,7 +76,7 @@ function copyElement(element: Element, to: Node, hooks: SanitizeHooks): void {
     copy.setAttribute(name, value)
   }
   if (tag === 'input') copy.setAttribute('disabled', '')
-  copyChildren(element, copy, hooks)
+  copyChildren(element, copy, hooks, iframeDepth)
   to.appendChild(copy)
 }
 

@@ -19,6 +19,45 @@ describe('sanitizeHtmlFragment tags', () => {
     expect(sanitizeHtmlFragment('<p>a</p>')).toBeInstanceOf(DocumentFragment)
   })
 
+  it('never assigns the input HTML to innerHTML of a connected element', () => {
+    const html = '<img src=x onerror="globalThis.pwned=1"><script>globalThis.pwned=1</script><p>a</p>'
+    const connected: boolean[] = []
+    // happy-dom and browsers may define the setter on Element and again on HTMLTemplateElement.
+    const owners = [Element.prototype, HTMLElement.prototype, HTMLTemplateElement.prototype].filter((owner) =>
+      Object.hasOwn(owner, 'innerHTML'),
+    )
+    const originals = owners.map((owner) => Object.getOwnPropertyDescriptor(owner, 'innerHTML') as PropertyDescriptor)
+    owners.forEach((owner, i) => {
+      const original = originals[i] as PropertyDescriptor
+      Object.defineProperty(owner, 'innerHTML', {
+        ...original,
+        set(this: Element, value: string) {
+          if (value === html) connected.push(this.isConnected)
+          original.set?.call(this, value)
+        },
+      })
+    })
+    try {
+      sanitizeHtmlFragment(html)
+    } finally {
+      owners.forEach((owner, i) => {
+        Object.defineProperty(owner, 'innerHTML', originals[i] as PropertyDescriptor)
+      })
+    }
+    expect(connected).toEqual([false])
+  })
+
+  it('stops re-sanitizing iframe text after 8 nested levels, as sanitize-html does', () => {
+    const nest = (levels: number) => {
+      let html = '<b>x</b>'
+      for (let i = 0; i < levels; i++) {
+        html = `<iframe>${html.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</iframe>`
+      }
+      return html
+    }
+    expect([clean(nest(8)), clean(nest(9))]).toEqual(['<b>x</b>', '&lt;b&gt;x&lt;/b&gt;'])
+  })
+
   it.each([
     ['<script>alert(1)</script>after', 'after'],
     ['<style>p { color: red }</style>after', 'after'],
@@ -30,6 +69,8 @@ describe('sanitizeHtmlFragment tags', () => {
     ['<math><mi>x</mi></math>', 'x'],
     ['<blink>text</blink>', 'text'],
     ['<template><b>t</b> text<script>x</script></template>', '<b>t</b> text'],
+    ['<svg><template><b>t</b></template></svg>', '<b>t</b>'],
+    ['<math><template>t</template></math>', 't'],
     ['<details open><summary>S</summary>D</details>', '<details open=""><summary>S</summary>D</details>'],
   ])('%s → %s', (input, output) => {
     expect(clean(input)).toBe(output)
@@ -132,13 +173,15 @@ describe('sanitizeHtmlFragment hooks', () => {
   })
 })
 
-/** Every hostile input the tests above name, and GFM-shaped HTML as markdown-it emits it. */
+/** The hostile inputs the tests above name (bar the nested iframes), and GFM-shaped HTML as markdown-it emits it. */
 const CORPUS = [
   '<script>alert(1)</script>after',
   '<style>p { color: red }</style>after',
   '<iframe src="https://e.com"></iframe>after',
   '<iframe src="https://e.com"><b>fallback</b> <script>alert(1)</script></iframe>',
   '<template><b>t</b> text<script>x</script></template>',
+  '<svg><template><b>t</b></template></svg>',
+  '<math><template>t</template></math>',
   '<object data="x.swf">fallback</object>',
   '<embed src="x.swf">after',
   '<form action="https://e.com"><b>in</b></form>',
@@ -146,6 +189,9 @@ const CORPUS = [
   '<svg><style>circle { fill: red }</style></svg>',
   '<math><mi>x</mi></math>',
   '<input type="text" value="x">',
+  '<input>after',
+  '<input type="checkbox" checked>',
+  '<input disabled type="checkbox">',
   '<input type="checkbox">',
   '<input type="checkbox" checked disabled>',
   '<b onclick="alert(1)">x</b>',
@@ -158,12 +204,21 @@ const CORPUS = [
   '<a href="&#x01;javascript:alert(1)">x</a>',
   '<a href="vbscript:msgbox(1)">x</a>',
   '<a href="data:text/html,x">x</a>',
+  '<a href="data:text/html,<script>alert(1)</script>">x</a>',
+  '<a href="java\tscript:alert(1)">x</a>',
+  '<a href="JavaScript:alert(1)">x</a>',
+  '<a href="\\\\evil.example">x</a>',
+  '<a href="https://e.com/x">x</a>',
+  '<a href="#fn1">x</a>',
+  '<img src="//evil.example/x.png">',
+  '<sup class="footnote-ref">1</sup>',
   '<a href="//evil.example">x</a>',
   '<img src="data:image/png;base64,AA">',
   '<img src="javascript:alert(1)">',
   '<details open><summary>S</summary>D</details>',
   '<sup class="footnote-ref"><a href="#fn1" id="fnref1">[1]</a></sup>',
   '<span class="evil">s</span>',
+  '<span class="evil language-js">s</span>',
   '<blink>text</blink>',
   '<textarea><b>t</b></textarea><select><option>o</option></select>after',
   '<a href="" title="">x</a><img src="a.png" alt="">',
