@@ -71,6 +71,7 @@ describe('sanitizeHtmlFragment tags', () => {
     ['<template><b>t</b> text<script>x</script></template>', '<b>t</b> text'],
     ['<svg><template><b>t</b></template></svg>', '<b>t</b>'],
     ['<math><template>t</template></math>', 't'],
+    ['<xmp><img src=x onerror=alert(1)></xmp>after', 'after'],
     ['<details open><summary>S</summary>D</details>', '<details open=""><summary>S</summary>D</details>'],
   ])('%s → %s', (input, output) => {
     expect(clean(input)).toBe(output)
@@ -91,8 +92,39 @@ describe('sanitizeHtmlFragment attributes', () => {
     ['<span class="evil language-js">s</span>', '<span class="language-js">s</span>'],
     ['<a href="" title="">x</a>', '<a>x</a>'],
     ['<img src="x.png" alt="">', '<img src="x.png" alt="">'],
+    [
+      '<table><tbody><tr><th style="text-align: center !important">h</th><td style="text-align:left; color:red">d</td></tr></tbody></table>',
+      '<table><tbody><tr><th style="text-align:center !important">h</th><td style="text-align:left">d</td></tr></tbody></table>',
+    ],
+    [
+      '<table><tbody><tr><th style="text-align:/*x*/center">h</th></tr></tbody></table>',
+      '<table><tbody><tr><th style="text-align:center">h</th></tr></tbody></table>',
+    ],
+    [
+      '<table><tbody><tr><th style="text-align:cen/*x*/ter">h</th></tr></tbody></table>',
+      '<table><tbody><tr><th>h</th></tr></tbody></table>',
+    ],
+    [
+      '<table><tbody><tr><th style="text-align:center;}">h</th></tr></tbody></table>',
+      '<table><tbody><tr><th>h</th></tr></tbody></table>',
+    ],
   ])('%s → %s', (input, output) => {
     expect(clean(input)).toBe(output)
+  })
+
+  it('keeps a long whitespace run in a style fast', () => {
+    const start = performance.now()
+    clean(`<table><tbody><tr><td style="text-align:a${' '.repeat(60_000)}b">d</td></tr></tbody></table>`)
+    expect(performance.now() - start).toBeLessThan(1000)
+  })
+
+  it('prefixes ids and the fragments of # links with idPrefix', () => {
+    const html =
+      '<h2 id="boostnote">t</h2><a href="#boostnote" id="x">a</a><a href="#">top</a><a href="other.md#y">o</a>'
+    expect(serialize(sanitizeHtmlFragment(html, { idPrefix: 'user-content-' }))).toBe(
+      '<h2 id="user-content-boostnote">t</h2><a href="#user-content-boostnote" id="user-content-x">a</a>' +
+        '<a href="#">top</a><a href="other.md#y">o</a>',
+    )
   })
 })
 
@@ -108,6 +140,7 @@ describe('sanitizeHtmlFragment URLs', () => {
     '<a href="data:text/html,<script>alert(1)</script>">x</a>',
     '<a href="//evil.example">x</a>',
     '<a href="\\\\evil.example">x</a>',
+    '<a href="java<!-- -->script:alert(1)">x</a>',
   ])('removes the href of %s', (input) => {
     expect(clean(input)).toBe('<a>x</a>')
   })
@@ -122,6 +155,12 @@ describe('sanitizeHtmlFragment URLs', () => {
     ['<img src="//evil.example/x.png">', '<img>'],
   ])('%s → %s', (input, output) => {
     expect(clean(input)).toBe(output)
+  })
+
+  it('checks an href full of <!-- --> comments fast', () => {
+    const start = performance.now()
+    expect(clean(`<a href="javascript:${'<!---->'.repeat(100_000)}">x</a>`)).toBe('<a>x</a>')
+    expect(performance.now() - start).toBeLessThan(1000)
   })
 })
 
@@ -198,6 +237,12 @@ const CORPUS = [
   '<img src="x.png" onerror="alert(1)">',
   '<div style="color:red">x</div>',
   '<table><tbody><tr><th style="text-align:center">h</th><td style="color:red">d</td></tr></tbody></table>',
+  '<table><tbody><tr><th style="text-align: center !important">h</th><td style="text-align:left; color:red">d</td></tr></tbody></table>',
+  '<table><tbody><tr><th style="text-align:/*x*/center">h</th><td style="text-align:center/*x*/">d</td></tr></tbody></table>',
+  '<table><tbody><tr><th style="text-align:cen/*x*/ter">h</th><td style="/*x*/text-align:right">d</td></tr></tbody></table>',
+  '<table><tbody><tr><th style="text-align:center;}">h</th><td style="text-align:center{}">d</td></tr></tbody></table>',
+  '<table><tbody><tr><th style="text-align:center/*">h</th><td style="text-align:center;x">d</td></tr></tbody></table>',
+  '<table><tbody><tr><th style="text-align:center;/*;color:red}*/">h</th></tr></tbody></table>',
   '<a href="javascript:alert(1)">x</a>',
   '<a href="jav&#x61;script:alert(1)">x</a>',
   '<a href=" javascript:alert(1)">x</a>',
@@ -208,6 +253,10 @@ const CORPUS = [
   '<a href="java\tscript:alert(1)">x</a>',
   '<a href="JavaScript:alert(1)">x</a>',
   '<a href="\\\\evil.example">x</a>',
+  '<a href="java<!-- -->script:alert(1)">x</a>',
+  '<a href="java<!--script:alert(1)">x</a>',
+  '<a href="java<!<!---->--script:x-->script:alert(1)">x</a>',
+  '<a href="ja<!---->va<!-- a -->script:alert(1)">x</a>',
   '<a href="https://e.com/x">x</a>',
   '<a href="#fn1">x</a>',
   '<img src="//evil.example/x.png">',
@@ -221,6 +270,7 @@ const CORPUS = [
   '<span class="evil language-js">s</span>',
   '<blink>text</blink>',
   '<textarea><b>t</b></textarea><select><option>o</option></select>after',
+  '<xmp><img src=x onerror=alert(1)></xmp>after',
   '<a href="" title="">x</a><img src="a.png" alt="">',
   '<h1 id="hello-world">Hello, World</h1>\n<h2 id="next">Next</h2>\n',
   '<table>\n<thead>\n<tr>\n<th style="text-align:left">a</th>\n<th style="text-align:right">b</th>\n</tr>\n</thead>\n' +

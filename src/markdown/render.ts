@@ -146,13 +146,18 @@ md.renderer.rules.fence = (tokens, index, _options, env) => {
 
 /**
  * sanitize-html options for the shared allow-list (`HTML_POLICY`): an `input` that is not a checkbox
- * goes, the rest get `disabled`. `transformTags` adds tag rewrites that run before the allow-list.
+ * goes, the rest get `disabled`. An empty value goes except on `booleanAttributes` (kept bare) and
+ * `allowedEmptyAttributes` (kept as `=""`). `transformTags` adds tag rewrites that run before the
+ * allow-list; an entry for `input` replaces the one that sets `disabled`, so it must set `disabled` itself.
  */
 export function sanitizeOptions(transformTags: sanitizeHtml.IOptions['transformTags'] = {}): sanitizeHtml.IOptions {
   const policy = HTML_POLICY
-  // sanitize-html's defaults already keep `booleanAttributes` and `allowedEmptyAttributes` empty, and drop other empty values.
-  return {
+  const attributes = new Set(Object.values(policy.allowedAttributes).flat())
+  // sanitize-html 2.x reads `allowedEmptyAttributes`; @types/sanitize-html leaves it out of `IOptions`.
+  const options: sanitizeHtml.IOptions & { allowedEmptyAttributes: string[] } = {
     allowedTags: [...policy.allowedTags],
+    nonBooleanAttributes: [...attributes].filter((name) => !policy.booleanAttributes.includes(name)),
+    allowedEmptyAttributes: [...policy.allowedEmptyAttributes],
     allowedAttributes: Object.fromEntries(Object.entries(policy.allowedAttributes).map(([tag, a]) => [tag, [...a]])),
     allowedClasses: { '*': [...policy.allowedClasses] },
     allowedStyles: Object.fromEntries(
@@ -172,6 +177,7 @@ export function sanitizeOptions(transformTags: sanitizeHtml.IOptions['transformT
       ...transformTags,
     },
   }
+  return options
 }
 
 /**

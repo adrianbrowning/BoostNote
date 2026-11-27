@@ -491,7 +491,8 @@ classes limited to the ones the renderer emits; `text-align` the only style). Th
 data in `src/shared/html-policy.ts` (`HTML_POLICY`); the browser reads it too, through
 `sanitizeHtmlFragment` (`src/editor/render/sanitize.ts`), a DOM walker over an inert `<template>` that
 builds a new `DocumentFragment` from the allowed nodes (a parity test holds both sanitizers to the same
-output). Generated KaTeX, highlighted code and mermaid SVG are inserted *after* sanitising through slot
+output; in the app document a caller passes `idPrefix`, because an element id there becomes a `window`
+property). Generated KaTeX, highlighted code and mermaid SVG are inserted *after* sanitising through slot
 tokens carrying a per-render random nonce, so a note cannot forge one. Relative image `src`s are resolved
 after sanitising too (`resolveImage`, async); relative link `href`s go through `rewriteLink`.
 

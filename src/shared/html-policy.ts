@@ -90,7 +90,11 @@ export const HTML_POLICY = {
     'details',
     'summary',
   ] as readonly string[],
-  /** Allowed attributes per tag; `*` applies to every tag. */
+  /**
+   * Allowed attributes per tag; `*` applies to every tag. `id` stays as written (heading and footnote
+   * anchors); in the app document an element id becomes a `window` property, so a caller that attaches
+   * `sanitizeHtmlFragment` output there passes `idPrefix`.
+   */
   allowedAttributes: {
     a: ['href', 'title', 'id'],
     img: ['src', 'alt', 'title', 'width', 'height'],
@@ -101,7 +105,7 @@ export const HTML_POLICY = {
     td: ['style', 'colspan', 'rowspan'],
     '*': ['id', 'class'],
   } as Readonly<Record<string, readonly string[]>>,
-  /** Allowed attributes without a value (`<details open>`); other attributes with an empty value go. */
+  /** Allowed attributes without a value (`<details open>`); other attributes with an empty value go, except `allowedEmptyAttributes`. */
   booleanAttributes: ['checked', 'disabled', 'open'] as readonly string[],
   /** Non-boolean attributes kept with an empty value (`alt=""`). */
   allowedEmptyAttributes: ['alt'] as readonly string[],
@@ -128,7 +132,7 @@ export const HTML_POLICY = {
   allowedSchemesByTag: { img: ['http', 'https', 'data'] } as Readonly<Record<string, readonly string[]>>,
   /** Whether protocol-relative URLs (`//host/x`) stay. */
   allowProtocolRelative: false,
-  /** Tags that go with their content, not only the tag. */
+  /** Tags that are not allowed and go with their content, not only the tag; an allowed tag on this list is kept. */
   nonTextTags: ['script', 'style', 'textarea', 'option', 'xmp'] as readonly string[],
   /** An `input` survives only with this `type` (as written) and is always `disabled`. */
   inputType: 'checkbox',
