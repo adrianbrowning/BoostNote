@@ -286,6 +286,35 @@ describe('details widgets', () => {
     expect(widgets(doc)).toEqual([])
     expect(hidden(doc)).toEqual([])
   })
+
+  it('ignores details tags inside comments, quoted attribute values and raw-text elements', () => {
+    for (const doc of [
+      '<details>\n<summary>More</summary>\n<!-- </details> -->\n\nbody\n\n</details>',
+      '<details>\n<summary>More</summary>\n<!-- <details> -->\n\nbody\n\n</details>',
+      '<details>\n<summary title="</details>">More</summary>\n\nbody\n\n</details>',
+      "<details>\n<summary title='<details>'>More</summary>\n\nbody\n\n</details>",
+      '<details>\n<summary>More</summary>\n\n<script>"</details>"</script>\n\nbody\n\n</details>',
+      '<details>\n<summary>More</summary>\n\n<style>/* <details> */</style>\n\nbody\n\n</details>',
+      '<details>\n<summary>More</summary>\n<textarea></details></textarea>\n\nbody\n\n</details>',
+    ]) {
+      expect(
+        widgets(`${doc}\n\nafter‸`).map((item) => item.text),
+        doc,
+      ).toEqual([doc])
+    }
+  })
+
+  it('counts details tags inside a <pre> block as markup', () => {
+    const doc = '<details>\n<summary>More</summary>\n\n<pre>x</pre></details>'
+    expect(widgets(`${doc}\n\nafter‸`).map((item) => item.text)).toEqual([doc])
+  })
+
+  it('keeps a closed section when the block holding its closer opens a section that is never closed', () => {
+    const closed = '<details>\n<summary>A</summary>\n\na\n\n</details>\n<details>\n<summary>B</summary>'
+    expect(widgets(`${closed}\n\nb‸`).map((item) => item.text)).toEqual([closed])
+    const inline = '<details>\n<summary>A</summary>\n\nbody</details> <details>'
+    expect(widgets(`${inline}\n\nb‸`).map((item) => item.text)).toEqual([inline])
+  })
 })
 
 describe('unfocused editor', () => {

@@ -20,8 +20,13 @@ import {
 
 const MATH_FENCES: Record<string, true> = { math: true, latex: true, katex: true, tex: true }
 
-/** An opening or closing `details` tag; group 1 is `/` for a closing one. */
-const DETAILS_TAG = /<(\/?)details(?=[\s/>]|$)/gi
+/**
+ * One HTML token: a comment (an unclosed one runs to the end), a script, style or textarea element with its
+ * raw-text content, or a tag with its quoted attribute values. Group 2 is `/` for a closing tag and group 3
+ * the tag name; comments and raw-text elements leave both unset.
+ */
+const HTML_TOKEN =
+  /<!--[\s\S]*?(?:-->|$)|<(script|style|textarea)(?=[\s/>]|$)[\s\S]*?(?:<\/\1\s*>|$)|<(\/?)([a-z][a-z0-9-]*)(?:[^"'>]|"[^"]*"|'[^']*')*>?/gi
 
 /**
  * Widgets that replace source: images, task checkboxes, horizontal rules, tables, math, mermaid and top-level
@@ -171,21 +176,40 @@ export interface DetailsConstruct {
  * The top-level details constructs in document order, found in one pass over the Document's children. A
  * construct starts at an HTML block whose text starts with `<details>` and ends at the first block end where
  * every `details` tag opened since then is closed (nesting counted), so sections written back to back in one
- * HTML block form one construct. Tags count in HTML blocks and as inline HTML tags of paragraphs, never in
- * code; an unmatched `<details>` starts no construct, and constructs nested in another are left out.
+ * HTML block form one construct. When no block end closes them all, a construct whose matching `</details>`
+ * was found ends at the block holding it, so a section stays matched when that block opens another section
+ * that is never closed. Tags count in HTML blocks and as inline HTML tags of paragraphs, never in code,
+ * comments, quoted attribute values or script, style and textarea content; an unmatched `<details>` starts
+ * no construct, and constructs nested in another are left out.
  */
 export function detailsConstructs(state: EditorState): DetailsConstruct[] {
   const doc = state.doc
   const found: DetailsConstruct[] = []
   /** Number of open `details` tags. */
   let depth = 0
-  /** Constructs not yet closed: their first line start and the depth before their opener. */
-  const pending: { from: number; base: number }[] = []
+  /**
+   * Constructs whose tags are still open: their first line start, the depth before their opener and, once a
+   * block closed them and opened more, that block's line end.
+   */
+  type Pending = { from: number; base: number; fallback?: number }
+  const pending: Pending[] = []
+  /** Entries the current block closed, most recently closed last. */
+  const closed: Pending[] = []
   const count = (text: string, blockFrom: number | undefined) => {
     let leading = blockFrom !== undefined && /^<details(?=[\s/>]|$)/i.test(text.trimStart())
-    for (const match of text.matchAll(DETAILS_TAG)) {
-      if (match[1]) {
+    for (const match of text.matchAll(HTML_TOKEN)) {
+      if (match[3]?.toLowerCase() !== 'details') {
+        leading = false
+        continue
+      }
+      if (match[2]) {
         depth = Math.max(0, depth - 1)
+        let open = pending[pending.length - 1]
+        while (open && depth <= open.base) {
+          closed.push(open)
+          pending.pop()
+          open = pending[pending.length - 1]
+        }
       } else {
         if (leading && blockFrom !== undefined) pending.push({ from: doc.lineAt(blockFrom).from, base: depth })
         depth++
@@ -198,12 +222,20 @@ export function detailsConstructs(state: EditorState): DetailsConstruct[] {
     else if (node.name === 'Paragraph') {
       for (const tag of node.getChildren('HTMLTag')) count(state.sliceDoc(tag.from, tag.to), undefined)
     } else continue
-    let open = pending[pending.length - 1]
-    while (open && depth <= open.base) {
-      pending.pop()
-      found.push({ from: open.from, to: doc.lineAt(node.to).to })
-      open = pending[pending.length - 1]
+    const end = doc.lineAt(node.to).to
+    // Openers come before any closer in a block, so the closed entries go back on top in their old order.
+    while (closed.length > 0) {
+      const entry = closed.pop() as Pending
+      if (depth <= entry.base) {
+        found.push({ from: entry.from, to: end })
+      } else {
+        entry.fallback ??= end
+        pending.push(entry)
+      }
     }
+  }
+  for (const entry of pending) {
+    if (entry.fallback !== undefined) found.push({ from: entry.from, to: entry.fallback })
   }
   found.sort((a, b) => a.from - b.from)
   const outermost: DetailsConstruct[] = []
