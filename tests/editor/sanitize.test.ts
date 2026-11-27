@@ -21,7 +21,7 @@ describe('sanitizeHtmlFragment tags', () => {
 
   it('never assigns the input HTML to innerHTML of a connected element', () => {
     const html = '<img src=x onerror="globalThis.pwned=1"><script>globalThis.pwned=1</script><p>a</p>'
-    const connected: boolean[] = []
+    const connected: { connected: boolean; tag: string }[] = []
     // happy-dom and browsers may define the setter on Element and again on HTMLTemplateElement.
     const owners = [Element.prototype, HTMLElement.prototype, HTMLTemplateElement.prototype].filter((owner) =>
       Object.hasOwn(owner, 'innerHTML'),
@@ -32,7 +32,7 @@ describe('sanitizeHtmlFragment tags', () => {
       Object.defineProperty(owner, 'innerHTML', {
         ...original,
         set(this: Element, value: string) {
-          if (value === html) connected.push(this.isConnected)
+          if (value === html) connected.push({ connected: this.isConnected, tag: this.localName })
           original.set?.call(this, value)
         },
       })
@@ -44,7 +44,7 @@ describe('sanitizeHtmlFragment tags', () => {
         Object.defineProperty(owner, 'innerHTML', originals[i] as PropertyDescriptor)
       })
     }
-    expect(connected).toEqual([false])
+    expect(connected).toEqual([{ connected: false, tag: 'template' }])
   })
 
   it('stops re-sanitizing iframe text after 8 nested levels and keeps the rest as text', () => {
