@@ -62,6 +62,24 @@ const QUOTED_MARKUP: Record<string, true> = {
   InlineMath: true,
   BlockMath: true,
 }
+/**
+ * Nodes whose HTML element bounds the `details` tags in it. A heading, blockquote or list item (`element`) closes
+ * every `details` opened in it at its end, and a `</details>` in it closes one opened outside when none opened
+ * in it is open. A table's cells are scope boundaries (`table`), so details tags in a table never reach outside.
+ */
+const DETAILS_SCOPES: Record<string, 'element' | 'table'> = {
+  ATXHeading1: 'element',
+  ATXHeading2: 'element',
+  ATXHeading3: 'element',
+  ATXHeading4: 'element',
+  ATXHeading5: 'element',
+  ATXHeading6: 'element',
+  SetextHeading1: 'element',
+  SetextHeading2: 'element',
+  Blockquote: 'element',
+  ListItem: 'element',
+  Table: 'table',
+}
 
 /**
  * Widgets that replace source: images, task checkboxes, horizontal rules, tables, math, mermaid and top-level
@@ -221,10 +239,13 @@ export interface DetailsConstruct {
  * with `<`, `>` and `"` blanked, as markdown-it escapes them. So a comment, raw-text element, attribute value
  * or tag left open in one block runs on into the next until that HTML would end it (an apostrophe in a
  * paragraph ends a single-quoted value), except that each HTML block outside every open `details` tag starts
- * afresh, as the widget renders a construct starting there alone. Tags count only in top-level HTML blocks and
- * paragraphs (in emphasis and links too), never in code, comments, bogus comments, attribute values or
- * raw-text content (see `scanDetailsTags`); an unmatched `<details>` starts no construct, and constructs nested
- * in another are left out.
+ * afresh, as the widget renders a construct starting there alone. Tags count in emphasis and links too, never
+ * in code, comments, bogus comments, attribute values or raw-text content (see `scanDetailsTags`). Tags in a
+ * table do not count, and in a heading, blockquote or list item (`DETAILS_SCOPES`, nested ones included) they
+ * count as the browser reads them there: a `<details>` is closed at that element's end, so it neither nests
+ * what follows nor starts a construct, and a `</details>` closes the last one still open in an element holding
+ * it, or else one opened outside, which ends a construct at the line end of the top-level block holding it.
+ * An unmatched `<details>` starts no construct, and constructs nested in another are left out.
  */
 export function detailsConstructs(state: EditorState): DetailsConstruct[] {
   const doc = state.doc
@@ -232,10 +253,16 @@ export function detailsConstructs(state: EditorState): DetailsConstruct[] {
   let html = ''
   /**
    * The top-level blocks in document order: where each one's part of `html` starts, whether it is an HTML
-   * block (whose text starts at that offset, so a `<details>` there opens a construct), whether tags in it
-   * count, its first line start and its last line end.
+   * block (whose text starts at that offset, so a `<details>` there opens a construct), its first line start
+   * and its last line end.
    */
-  const blocks: { start: number; htmlBlock: boolean; counts: boolean; from: number; to: number }[] = []
+  const blocks: { start: number; htmlBlock: boolean; from: number; to: number }[] = []
+  /**
+   * The nodes of `DETAILS_SCOPES` in document order: their kind, their part of `html` and how many `details`
+   * opened in them are still open.
+   */
+  type Scope = { kind: 'element' | 'table'; start: number; end: number; open: number }
+  const scopes: Scope[] = []
   const addRendered = (node: SyntaxNode) => {
     // A link reference definition renders nothing.
     if (node.name === 'LinkReference') return
@@ -243,6 +270,9 @@ export function detailsConstructs(state: EditorState): DetailsConstruct[] {
       html += state.sliceDoc(node.from, node.to)
       return
     }
+    const kind = DETAILS_SCOPES[node.name]
+    const scope: Scope | undefined = kind ? { kind, start: html.length, end: html.length, open: 0 } : undefined
+    if (scope) scopes.push(scope)
     const block = node.type.is('Block')
     if (block) html += '<p>'
     if (QUOTED_MARKUP[node.name]) html += '"">'
@@ -256,6 +286,7 @@ export function detailsConstructs(state: EditorState): DetailsConstruct[] {
     }
     html += escapedText(state.sliceDoc(at, node.to))
     if (block) html += '</p>'
+    if (scope) scope.end = html.length
   }
   for (let node = syntaxTree(state).topNode.firstChild; node; node = node.nextSibling) {
     if (node.name === 'LinkReference') continue
@@ -265,7 +296,6 @@ export function detailsConstructs(state: EditorState): DetailsConstruct[] {
     blocks.push({
       start,
       htmlBlock: node.name === 'HTMLBlock',
-      counts: node.name === 'HTMLBlock' || node.name === 'Paragraph',
       from: doc.lineAt(node.from).from,
       to: doc.lineAt(node.to).to,
     })
@@ -304,6 +334,18 @@ export function detailsConstructs(state: EditorState): DetailsConstruct[] {
       current++
     }
   }
+  /** The scopes that hold the tag the scan is at, outermost first. */
+  const holders: Scope[] = []
+  /** Index in `scopes` of the first scope the scan has not entered. */
+  let nextScope = 0
+  /** Moves `holders` to the scopes that hold `index` of `html`. */
+  const enterScopes = (index: number) => {
+    for (let scope = scopes[nextScope]; scope && scope.start <= index; scope = scopes[++nextScope]) {
+      while ((holders.at(-1)?.end ?? Number.POSITIVE_INFINITY) <= scope.start) holders.pop()
+      holders.push(scope)
+    }
+    while ((holders.at(-1)?.end ?? Number.POSITIVE_INFINITY) <= index) holders.pop()
+  }
   const htmlBlockStarts = blocks.filter((block) => block.htmlBlock).map((block) => block.start)
   scanDetailsTags(
     html,
@@ -311,12 +353,19 @@ export function detailsConstructs(state: EditorState): DetailsConstruct[] {
     () => depth === 0,
     (start, end, closing) => {
       reach(start)
+      enterScopes(start)
+      const holder = holders[holders.length - 1]
+      if (holder?.kind === 'table') return
       const block = blocks[current]
-      if (!block?.counts) return
-      const opener = !closing && block.htmlBlock && block.start === start ? block : undefined
+      const opener = !closing && block?.htmlBlock && block.start === start ? block : undefined
       // A tag that the text of another block completes counts in the block holding its `>`.
       reach(end - 1)
       if (closing) {
+        const owner = holders.findLast((scope) => scope.open > 0)
+        if (owner) {
+          owner.open--
+          return
+        }
         depth = Math.max(0, depth - 1)
         let open = pending[pending.length - 1]
         while (open && depth <= open.base) {
@@ -324,6 +373,8 @@ export function detailsConstructs(state: EditorState): DetailsConstruct[] {
           pending.pop()
           open = pending[pending.length - 1]
         }
+      } else if (holder) {
+        holder.open++
       } else {
         if (opener) pending.push({ from: opener.from, base: depth })
         depth++
@@ -351,7 +402,8 @@ export function detailsConstructs(state: EditorState): DetailsConstruct[] {
  * after `=`), and the content of raw-text elements up to an end tag of the same name (script with its escaped
  * and double-escaped states; plaintext runs to the end). A tag name runs to a space, `/` or `>`, and a tag that
  * the text ends inside is no tag. When a skip would run past an offset of `restarts` (ascending) and
- * `mayRestart()` holds, scanning starts afresh at that offset instead.
+ * `mayRestart()` holds, scanning starts afresh at that offset instead; the skip then scans no further than that
+ * offset, so each character is scanned a bounded number of times.
  */
 function scanDetailsTags(
   html: string,
@@ -360,60 +412,68 @@ function scanDetailsTags(
   onDetails: (start: number, end: number, closing: boolean) => void,
 ): void {
   let nextRestart = 0
-  /** The first offset of `restarts` after `from` and before `to`, when scanning may start afresh there; else -1. */
-  const restartBetween = (from: number, to: number) => {
+  /** The first offset of `restarts` after `from` when scanning may start afresh there, else the text's length. */
+  const limitAfter = (from: number) => {
     while ((restarts[nextRestart] ?? Number.POSITIVE_INFINITY) <= from) nextRestart++
-    const restart = restarts[nextRestart] ?? Number.POSITIVE_INFINITY
-    return restart < to && mayRestart() ? restart : -1
+    return mayRestart() ? (restarts[nextRestart] ?? html.length) : html.length
   }
   for (let at = html.indexOf('<'); at !== -1; ) {
     const next = html.charAt(at + 1)
     let resume: number
     if (next === '!') {
-      resume = html.startsWith('--', at + 2) ? commentEnd(html, at + 4) : bogusCommentEnd(html, at + 2)
+      const limit = limitAfter(at)
+      resume = html.startsWith('--', at + 2) ? commentEnd(html, at + 4, limit) : bogusCommentEnd(html, at + 2, limit)
     } else if (next === '?') {
-      resume = bogusCommentEnd(html, at + 2)
+      resume = bogusCommentEnd(html, at + 2, limitAfter(at))
     } else {
       const closing = next === '/'
       const nameFrom = closing ? at + 2 : at + 1
       const first = html.charAt(nameFrom)
       if (!/^[a-z]$/i.test(first)) {
         // `<` before a non-letter is text; `</>` is dropped.
-        resume = !closing ? at + 1 : first === '>' ? nameFrom + 1 : bogusCommentEnd(html, nameFrom)
+        resume = !closing ? at + 1 : first === '>' ? nameFrom + 1 : bogusCommentEnd(html, nameFrom, limitAfter(at))
       } else {
         let nameTo = nameFrom + 1
         while (nameTo < html.length && !endsTagName(html.charAt(nameTo))) nameTo++
-        const end = tagEnd(html, nameTo)
-        const restart = restartBetween(at, end === -1 ? Number.POSITIVE_INFINITY : end)
-        if (restart !== -1) {
-          resume = restart
-        } else if (end === -1) {
-          return
-        } else {
+        const limit = limitAfter(at)
+        const end = tagEnd(html, nameTo, limit)
+        if (end !== -1) {
           const name = html.slice(nameFrom, nameTo).toLowerCase()
           if (name === 'details') onDetails(at, end, closing)
-          resume = closing ? end : rawTextEnd(html, name, end)
+          resume = closing ? end : rawTextEnd(html, name, end, limitAfter(at))
+        } else if (limit < html.length) {
+          resume = limit
+        } else {
+          return
         }
       }
     }
-    const restart = restartBetween(at, resume)
-    if (restart !== -1) resume = restart
-    at = html.indexOf('<', resume)
+    at = html.indexOf('<', Math.min(resume, limitAfter(at)))
   }
 }
 
-/** The offset after the comment whose text starts at `from`, right after its `<!--`, or the text's length. */
-function commentEnd(html: string, from: number): number {
+/**
+ * The offset after the comment whose text starts at `from`, right after its `<!--`, or `limit` when the comment
+ * does not end before it.
+ */
+function commentEnd(html: string, from: number, limit: number): number {
   if (html.charAt(from) === '>') return from + 1
   if (html.startsWith('->', from)) return from + 2
-  for (let dashes = html.indexOf('--', from); dashes !== -1; ) {
+  for (let dashes = indexBefore(html, '--', from, limit); dashes !== -1; ) {
     let after = dashes + 2
     while (html.charAt(after) === '-') after++
     if (html.charAt(after) === '>') return after + 1
     if (html.startsWith('!>', after)) return after + 2
-    dashes = html.indexOf('--', after)
+    dashes = indexBefore(html, '--', after, limit)
   }
-  return html.length
+  return limit
+}
+
+/** The offset of the first `needle` at or after `from` that ends by `limit`, or -1; it searches no further. */
+function indexBefore(html: string, needle: string, from: number, limit: number): number {
+  // A slice of a long string shares its characters, so this does not copy them.
+  const index = html.slice(from, limit).indexOf(needle)
+  return index === -1 ? -1 : from + index
 }
 
 /** `text` as markdown-it writes it, with the characters it escapes (`<`, `>`, `"`) blanked; `&` is left as is. */
@@ -421,10 +481,10 @@ function escapedText(text: string): string {
   return text.replace(/[<>"]/g, ' ')
 }
 
-/** The offset after the first `>` at or after `from`, or the text's length. */
-function bogusCommentEnd(html: string, from: number): number {
-  const close = html.indexOf('>', from)
-  return close === -1 ? html.length : close + 1
+/** The offset after the first `>` at or after `from`, or `limit` when there is none before it. */
+function bogusCommentEnd(html: string, from: number, limit: number): number {
+  const close = indexBefore(html, '>', from, limit)
+  return close === -1 ? limit : close + 1
 }
 
 function isHtmlSpace(char: string): boolean {
@@ -435,27 +495,30 @@ function endsTagName(char: string): boolean {
   return char === '/' || char === '>' || isHtmlSpace(char)
 }
 
-/** The offset after the `>` that ends a tag whose attributes start at `from`, or -1 when the text ends first. */
-function tagEnd(html: string, from: number): number {
+/**
+ * The offset after the `>` that ends a tag whose attributes start at `from`, or -1 when the text ends or `limit`
+ * comes first.
+ */
+function tagEnd(html: string, from: number, limit: number): number {
   let at = from
-  while (at < html.length) {
+  while (at < limit) {
     const char = html.charAt(at)
     if (char === '>') return at + 1
     at++
     if (char === '/' || isHtmlSpace(char)) continue
     // An attribute name, whose first character may be `=`, runs to a space, `/`, `>` or `=`.
-    while (at < html.length && !endsTagName(html.charAt(at)) && html.charAt(at) !== '=') at++
-    while (isHtmlSpace(html.charAt(at))) at++
-    if (html.charAt(at) !== '=') continue
+    while (at < limit && !endsTagName(html.charAt(at)) && html.charAt(at) !== '=') at++
+    while (at < limit && isHtmlSpace(html.charAt(at))) at++
+    if (at >= limit || html.charAt(at) !== '=') continue
     at++
-    while (isHtmlSpace(html.charAt(at))) at++
+    while (at < limit && isHtmlSpace(html.charAt(at))) at++
     const quote = html.charAt(at)
-    if (quote === '"' || quote === "'") {
-      const close = html.indexOf(quote, at + 1)
+    if (at < limit && (quote === '"' || quote === "'")) {
+      const close = indexBefore(html, quote, at + 1, limit)
       if (close === -1) return -1
       at = close + 1
     } else {
-      while (at < html.length && html.charAt(at) !== '>' && !isHtmlSpace(html.charAt(at))) at++
+      while (at < limit && html.charAt(at) !== '>' && !isHtmlSpace(html.charAt(at))) at++
     }
   }
   return -1
@@ -468,26 +531,26 @@ function isTagNameAt(html: string, at: number, name: string): boolean {
 
 /**
  * Where scanning resumes after the start tag of `name` that ends at `from`: for a raw-text element, at the `<`
- * of the end tag that ends its content (or the text's length); for any other element, at `from`.
+ * of the end tag that ends its content (or `limit` when none comes before it); for any other element, at `from`.
  */
-function rawTextEnd(html: string, name: string, from: number): number {
-  if (name === 'plaintext') return html.length
-  if (name === 'script') return scriptEnd(html, from)
+function rawTextEnd(html: string, name: string, from: number, limit: number): number {
+  if (name === 'plaintext') return limit
+  if (name === 'script') return scriptEnd(html, from, limit)
   if (!RAW_TEXT.has(name)) return from
-  for (let at = html.indexOf('</', from); at !== -1; at = html.indexOf('</', at + 2)) {
+  for (let at = indexBefore(html, '</', from, limit); at !== -1; at = indexBefore(html, '</', at + 2, limit)) {
     if (isTagNameAt(html, at + 2, name)) return at
   }
-  return html.length
+  return limit
 }
 
 /**
- * The offset of the `</script` that ends script content starting at `from`, or the text's length. As in the
- * browser, `<!--` starts an escape that `-->` ends, and a `<script` inside an escape starts a double escape,
- * in which a `</script` only goes back to the escape.
+ * The offset of the `</script` that ends script content starting at `from`, or `limit` when none comes before
+ * it. As in the browser, `<!--` starts an escape that `-->` ends, and a `<script` inside an escape starts a
+ * double escape, in which a `</script` only goes back to the escape.
  */
-function scriptEnd(html: string, from: number): number {
+function scriptEnd(html: string, from: number, limit: number): number {
   let escaping: 'none' | 'escaped' | 'double' = 'none'
-  for (let at = from; at < html.length; at++) {
+  for (let at = from; at < limit; at++) {
     const char = html.charAt(at)
     if (char === '-' && escaping !== 'none' && html.startsWith('-->', at)) {
       escaping = 'none'
@@ -505,7 +568,7 @@ function scriptEnd(html: string, from: number): number {
       }
     }
   }
-  return html.length
+  return limit
 }
 
 interface ParsedImage {

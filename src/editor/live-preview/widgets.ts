@@ -139,10 +139,19 @@ export class TableWidget extends WidgetType {
   }
 }
 
-/** The `<summary>` of a `<details>` that holds `target`, if any. */
+/** Whether `summary` is the summary of its parent `<details>`: as in HTML, its first `<summary>` child. */
+function isDisclosureSummary(summary: Element): boolean {
+  const details = summary.parentElement
+  if (details?.localName !== 'details') return false
+  for (const child of details.children) if (child.localName === 'summary') return child === summary
+  return false
+}
+
+/** The summary of a `<details>` that holds `target`, if any; a later `<summary>` of a details is body content. */
 function summaryAt(target: EventTarget | null): HTMLElement | null {
-  const summary = target instanceof Element ? target.closest('summary') : null
-  return summary instanceof HTMLElement && summary.parentElement?.localName === 'details' ? summary : null
+  let summary = target instanceof Element ? target.closest('summary') : null
+  while (summary && !isDisclosureSummary(summary)) summary = summary.parentElement?.closest('summary') ?? null
+  return summary instanceof HTMLElement ? summary : null
 }
 
 function toggle(summary: HTMLElement): void {
@@ -163,9 +172,12 @@ const isModLinkPress = (event: Event) =>
 /**
  * A top-level `<details>` construct rendered with `renderMarkdownFragment`. Toggling is view-only: a click on a
  * summary, or Enter or Space on a focused one, opens or closes its disclosure in the widget DOM and never edits
- * the document or moves the cursor. A click elsewhere in the widget, or an arrow key on a focused summary, puts
- * the cursor at the construct's start, which shows its source. Events in a summary are the widget's own, except a
- * Cmd/Ctrl-press on a link; others reach the editor, so Mod-click on a link anywhere in it goes to `onOpenLink`.
+ * the document or moves the cursor. A click elsewhere in the widget, or an arrow key on any focused element in
+ * it, puts the cursor at the construct's start, which shows its source. A summary is the first `<summary>` of
+ * its `<details>`; a later one is body content. The editor sees only a mousedown or click outside a summary, a
+ * Cmd/Ctrl-press on a link anywhere in the widget (so `openLinkOnModClick` opens it through `onOpenLink` and keeps
+ * a plain click on a body link from navigating) and a drop (so a dropped image goes into the note); keys, input
+ * and clipboard events on a focused summary or body link get only the browser's defaults.
  */
 export class DetailsWidget extends WidgetType {
   constructor(
@@ -194,22 +206,23 @@ export class DetailsWidget extends WidgetType {
     }
     // Toggled by these listeners, not natively: a click made from Enter or Space then cannot toggle twice.
     for (const summary of wrap.querySelectorAll<HTMLElement>('details > summary')) {
+      if (!isDisclosureSummary(summary)) continue
       summary.tabIndex = 0
       summary.addEventListener('click', (event) => {
         event.preventDefault()
         if (!isModLinkPress(event)) toggle(summary)
       })
       summary.addEventListener('keydown', (event) => {
-        if (event.target !== summary) return
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault()
-          toggle(summary)
-        } else if (ARROW_KEYS[event.key]) {
-          event.preventDefault()
-          showSource()
-        }
+        if (event.target !== summary || (event.key !== 'Enter' && event.key !== ' ')) return
+        event.preventDefault()
+        toggle(summary)
       })
     }
+    wrap.addEventListener('keydown', (event) => {
+      if (!ARROW_KEYS[event.key]) return
+      event.preventDefault()
+      showSource()
+    })
     wrap.addEventListener('mousedown', (event) => {
       if (event.button !== 0 || event.metaKey || event.ctrlKey || summaryAt(event.target)) return
       event.preventDefault()
@@ -218,7 +231,9 @@ export class DetailsWidget extends WidgetType {
     return wrap
   }
   ignoreEvent(event: Event): boolean {
-    return summaryAt(event.target) !== null && !(event.type === 'mousedown' && isModLinkPress(event))
+    if (event.type === 'mousedown') return summaryAt(event.target) !== null && !isModLinkPress(event)
+    if (event.type === 'click') return summaryAt(event.target) !== null
+    return event.type !== 'drop'
   }
 }
 

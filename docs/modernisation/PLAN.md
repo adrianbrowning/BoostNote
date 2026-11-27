@@ -140,10 +140,13 @@ returns `{ view, setDoc(doc, { preserveSelection }), setReadOnly, setTheme, focu
   in one linear pass, one text standing in for markdown-it's HTML (HTML as written, `<p>`…`</p>` around other
   blocks, `"">` for markup with a quoted attribute, other text with `<`, `>` and `"` blanked), so a comment,
   raw-text element, attribute value or tag left open in one block runs on until that HTML ends it, except that
-  an HTML block outside every open `details` tag starts afresh. It counts tags only in top-level HTML blocks
-  and paragraphs, and skips comments (`<!-->` included), bogus comments (`<?…>`, `<!…>`, `<![CDATA[…>`),
-  attribute values and the content of script, style, textarea, title, xmp, iframe, noembed, noframes, noscript
-  and plaintext. Sections written back to back in one HTML block form one construct, and when no block end closes
+  an HTML block outside every open `details` tag starts afresh. It skips tags in tables and code, comments
+  (`<!-->` included), bogus comments (`<?…>`, `<!…>`, `<![CDATA[…>`), attribute values and the content of
+  script, style, textarea, title, xmp, iframe, noembed, noframes, noscript and plaintext; each skip stops at
+  the next HTML block where the scan may start afresh, so the scan stays linear. In a heading, quote or list
+  item, a `<details>` closes at that element's end, and a `</details>` with none open in it closes one opened
+  outside, which can end a construct at the top-level block holding it, as in the browser. Sections written back
+  to back in one HTML block form one construct, and when no block end closes
   them all, a construct whose matching `</details>` was found ends at the last block where all its sections
   were closed. The widget (`DetailsWidget`) covers the construct's full lines; an unmatched `<details>`, one
   in a quote or list item, and HTML comments stay as source. While the selection touches a construct, all its
@@ -159,11 +162,13 @@ returns `{ view, setDoc(doc, { preserveSelection }), setReadOnly, setTheme, focu
   `sanitizeHtmlFragment` (`render/sanitize.ts`), an allow-list DOM walker over an inert `<template>` that
   reads the same allow-list as the export's sanitize-html, plain data in `src/shared/html-policy.ts`
   (`HTML_POLICY`); note content is never assigned to `innerHTML` of a connected element. A click on a
-  summary, or Enter or Space on a focused one (summaries take `tabIndex` 0), opens or closes the disclosure
+  summary (the first `<summary>` of its `<details>`; a later one is body content), or Enter or Space on a
+  focused one (summaries take `tabIndex` 0), opens or closes the disclosure
   in the widget DOM only: the document and the cursor do not change, and `open` in the source sets only the
-  initial state. A click elsewhere in the widget, or an arrow key on a focused summary, puts the cursor at the
-  construct's start, which shows the source. Mod-click on a link (in the summary too) goes through `onOpenLink`;
-  a plain click on a link does not navigate.
+  initial state. A click elsewhere in the widget, or an arrow key on any focused element in it, puts the cursor
+  at the construct's start, which shows the source. Other keys on a focused summary or body link never reach
+  the editor. Mod-click on a link (in the summary too) goes through `onOpenLink`; a plain click on a link does
+  not navigate.
   `tests/e2e/live-preview-html.spec.ts` runs the sanitizer parity corpus in Chromium against sanitize-html.
 - **Syntax.** GFM via `@lezer/markdown` plus a small math extension (`syntax/math.ts`); `$5 and $6`
   stays text. Fenced code highlights with `@codemirror/language-data`, loaded on first use.

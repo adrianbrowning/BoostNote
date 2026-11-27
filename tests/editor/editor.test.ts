@@ -563,6 +563,69 @@ describe('details widget', () => {
     },
   )
 
+  it('treats a later <summary> as body content: a click on it shows the source, the first one toggles', () => {
+    const doc = '<details open>\n<summary>First</summary>\n<summary>Second</summary>\n\nbody\n\n</details>\n\nend'
+    const click = (target: Element) => {
+      target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }))
+      target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }))
+    }
+    const { editor, parent } = mountFocused(doc)
+    const [first, second] = parent.querySelectorAll<HTMLElement>('.cm-lp-details summary')
+    const details = first?.parentElement
+    if (!first || !second || !details) throw new Error('no details widget with two summaries')
+    expect(second.hasAttribute('tabindex')).toBe(false)
+    click(first)
+    expect(details.hasAttribute('open')).toBe(false)
+    expect(editor.view.state.selection.main.head).toBe(doc.length)
+    click(first)
+    // Real DOM focus in happy-dom re-enters CodeMirror updates (a synchronous selectionchange), so it is stubbed.
+    const focus = vi.spyOn(editor.view, 'focus').mockImplementation(() => {})
+    // Only the press: happy-dom toggles a details on a click on any of its summaries, where browsers do so only for
+    // the first one; the press has already removed the widget by then.
+    second.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }))
+    expect(details.hasAttribute('open')).toBe(true)
+    expect(focus).toHaveBeenCalled()
+    expect(editor.view.state.selection.main.head).toBe(0)
+    expect(parent.querySelector('.cm-lp-details')).toBeNull()
+    expect(editor.view.state.doc.toString()).toBe(doc)
+  })
+
+  describe('keys on a focused link in an open body', () => {
+    const doc = '<details>\n<summary>More</summary>\n\n[other](../other.md)\n\n</details>\n\nend'
+    /** Mounts `doc`, opens the disclosure and returns the body link. */
+    function openLink() {
+      const { editor, parent } = mountFocused(doc)
+      const summary = parent.querySelector('.cm-lp-details summary')
+      summary?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+      const link = parent.querySelector<HTMLElement>('.cm-lp-details details[open] a[href]')
+      if (!link) throw new Error('no link in the open body')
+      return { editor, parent, link }
+    }
+
+    it('leaves the document and the selection alone on Tab, Enter and Backspace', () => {
+      const { editor, link } = openLink()
+      for (const key of ['Tab', 'Enter', 'Backspace']) {
+        press(link, key)
+        expect(editor.view.state.doc.toString(), key).toBe(doc)
+        expect(editor.view.state.selection.main.head, key).toBe(doc.length)
+      }
+    })
+
+    it.each(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'])(
+      '%s moves the cursor into the construct and shows its source',
+      (key) => {
+        const { editor, parent, link } = openLink()
+        // Real DOM focus in happy-dom re-enters CodeMirror updates (a synchronous selectionchange), so it is stubbed.
+        const focus = vi.spyOn(editor.view, 'focus').mockImplementation(() => {})
+        press(link, key)
+        expect(focus).toHaveBeenCalled()
+        expect(editor.view.state.selection.main.head).toBe(0)
+        expect(parent.querySelector('.cm-lp-details')).toBeNull()
+        expect(editor.view.state.doc.toString()).toBe(doc)
+      },
+    )
+  })
+
   it('opens a link in the summary on Mod-click through onOpenLink without toggling', () => {
     const onOpenLink = vi.fn()
     const doc = '<details>\n<summary>See <a href="../docs.md">docs</a></summary>\n\nbody\n\n</details>\n\nend'

@@ -268,6 +268,17 @@ describe('details widgets', () => {
     expect(found).toEqual([DETAILS])
   })
 
+  it.each(['<div a\n\n', '<div><!--\n\n', '<iframe>\n\n'])(
+    'builds widgets in linear time after thousands of HTML blocks that each leave %j open',
+    (block) => {
+      const state = markdownState(`${block.repeat(8000)}${DETAILS}\n\nafter`).update({}).state
+      const start = performance.now()
+      const found = decorationList(buildPreviewWidgets(state)).map((range) => state.sliceDoc(range.from, range.to))
+      expect(performance.now() - start).toBeLessThan(100)
+      expect(found).toEqual([DETAILS])
+    },
+  )
+
   it('renders back-to-back sections sharing an HTML block as one widget covering both', () => {
     const both =
       '<details>\n<summary>A</summary>\n\na body\n\n</details>\n<details>\n<summary>B</summary>\n\nb body\n\n</details>'
@@ -426,6 +437,37 @@ describe('details widgets', () => {
     }
     // markdown-it writes a quote in text as &quot;, so the value runs on and swallows the closer.
     expect(texts('<details>\n<summary>S</summary>\n<b title="x\n\nsay "hi"\n\n</details>\n\nafter‸')).toEqual([])
+  })
+
+  it('ends a construct at a heading, blockquote or list item whose </details> closes it, as the browser does', () => {
+    for (const block of [
+      '## x</details>',
+      'x</details>\n---',
+      '> </details>',
+      '- a\n  </details>',
+      '1. a\n   </details>',
+      '> - a\n>   </details>',
+    ]) {
+      const construct = `<details>\n<summary>S</summary>\n\n${block}`
+      expect(texts(`${construct}\n\nbody\n\n</details>\n\nafter‸`), block).toEqual([construct])
+    }
+    const onlyCloser = '<details>\n<summary>S</summary>\n\n- item\n  </details>'
+    expect(texts(`${onlyCloser}\n\nafter‸`)).toEqual([onlyCloser])
+  })
+
+  it('closes details opened in a heading, blockquote, list item or table at its end, leaving the outer construct', () => {
+    for (const inner of [
+      '- <details><summary>i</summary>x</details>',
+      '## <details>',
+      '> <details>',
+      '- <details>',
+      '> <details>\n>\n> - a\n>   </details>',
+      '| a |\n| - |\n| </details> |',
+      '| a |\n| - |\n| <details> |',
+    ]) {
+      const doc = `<details>\n<summary>S</summary>\n\n${inner}\n\nbody\n\n</details>`
+      expect(texts(`${doc}\n\nafter‸`), inner).toEqual([doc])
+    }
   })
 })
 
