@@ -22,11 +22,11 @@ const MATH_FENCES: Record<string, true> = { math: true, latex: true, katex: true
 
 /**
  * One HTML token: a comment (an unclosed one runs to the end), a script, style or textarea element with its
- * raw-text content, or a tag with its quoted attribute values. Group 2 is `/` for a closing tag and group 3
- * the tag name; comments and raw-text elements leave both unset.
+ * quoted attribute values and raw-text content, or a tag with its quoted attribute values. Group 2 is `/` for
+ * a closing tag and group 3 the tag name; comments and raw-text elements leave both unset.
  */
 const HTML_TOKEN =
-  /<!--[\s\S]*?(?:-->|$)|<(script|style|textarea)(?=[\s/>]|$)[\s\S]*?(?:<\/\1\s*>|$)|<(\/?)([a-z][a-z0-9-]*)(?:[^"'>]|"[^"]*"|'[^']*')*>?/gi
+  /<!--[\s\S]*?(?:-->|$)|<(script|style|textarea)(?=[\s/>]|$)(?:[^"'>]|"[^"]*"|'[^']*')*>?[\s\S]*?(?:<\/\1\s*>|$)|<(\/?)([a-z][a-z0-9-]*)(?:[^"'>]|"[^"]*"|'[^']*')*>?/gi
 
 /**
  * Widgets that replace source: images, task checkboxes, horizontal rules, tables, math, mermaid and top-level

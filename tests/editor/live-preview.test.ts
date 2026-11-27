@@ -296,6 +296,7 @@ describe('details widgets', () => {
       '<details>\n<summary>More</summary>\n\n<script>"</details>"</script>\n\nbody\n\n</details>',
       '<details>\n<summary>More</summary>\n\n<style>/* <details> */</style>\n\nbody\n\n</details>',
       '<details>\n<summary>More</summary>\n<textarea></details></textarea>\n\nbody\n\n</details>',
+      '<details>\n<summary>More</summary>\n\n<script data-x="</script>"><details></script>\n\nbody\n\n</details>',
     ]) {
       expect(
         widgets(`${doc}\n\nafter‸`).map((item) => item.text),
