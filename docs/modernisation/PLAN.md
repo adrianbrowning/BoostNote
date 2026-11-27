@@ -136,12 +136,14 @@ returns `{ view, setDoc(doc, { preserveSelection }), setReadOnly, setTheme, focu
   selection counts as absent, so the whole note renders, including the construct under the cursor.
 - **HTML widget.** A top-level `<details>` construct (the sibling blocks from an HTML block that opens
   `<details>` to the first block end where every `details` tag opened since then is closed, nesting counted)
-  becomes one block widget. Tags count as the browser reads the rendered fragment: `detailsConstructs` scans
-  HTML blocks, comment and processing-instruction blocks and the inline HTML of paragraphs as one text in one
-  linear pass, so a comment, raw-text element, attribute value or tag left open in one block runs on into the
-  next, and it skips comments (`<!-->` included), bogus comments (`<?…>`, `<!…>`, `<![CDATA[…>`), attribute
-  values and the content of script, style, textarea, title, xmp, iframe, noembed, noframes, noscript and
-  plaintext. Sections written back to back in one HTML block form one construct, and when no block end closes
+  becomes one block widget. Tags count as the browser reads the rendered fragment: `detailsConstructs` scans,
+  in one linear pass, one text standing in for markdown-it's HTML (HTML as written, `<p>`…`</p>` around other
+  blocks, `"">` for markup with a quoted attribute, other text with `<`, `>` and `"` blanked), so a comment,
+  raw-text element, attribute value or tag left open in one block runs on until that HTML ends it, except that
+  an HTML block outside every open `details` tag starts afresh. It counts tags only in top-level HTML blocks
+  and paragraphs, and skips comments (`<!-->` included), bogus comments (`<?…>`, `<!…>`, `<![CDATA[…>`),
+  attribute values and the content of script, style, textarea, title, xmp, iframe, noembed, noframes, noscript
+  and plaintext. Sections written back to back in one HTML block form one construct, and when no block end closes
   them all, a construct whose matching `</details>` was found ends at the last block where all its sections
   were closed. The widget (`DetailsWidget`) covers the construct's full lines; an unmatched `<details>`, one
   in a quote or list item, and HTML comments stay as source. While the selection touches a construct, all its

@@ -403,6 +403,30 @@ describe('details widgets', () => {
     const doc = '<details>\n<summary>S</summary>\n\n**body</details>**'
     expect(texts(`${doc}\n\nafter‸`)).toEqual([doc])
   })
+
+  it('reads a tag named after an Object property as an ordinary tag', () => {
+    const doc = '<details>\n<summary>S</summary>\n<constructor></details>'
+    expect(texts(`${doc}\n\nafter‸`)).toEqual([doc])
+  })
+
+  it('scans each HTML block outside every open details tag afresh, as the widget renders it alone', () => {
+    for (const before of ['<xmp>', '<iframe>', '<div title="x']) {
+      expect(texts(`${before}\n\n${DETAILS}\n\nafter‸`), before).toEqual([DETAILS])
+    }
+  })
+
+  it('ends an attribute value an HTML block left open where the text or markup markdown-it writes ends it', () => {
+    for (const [open, between] of [
+      ["<b title='x", "it's fine"],
+      ['<b title="x', 'see [a](u)'],
+      ['<b title="x', '## Head'],
+    ]) {
+      const doc = `<details>\n<summary>S</summary>\n${open}\n\n${between}\n\n</details>`
+      expect(texts(`${doc}\n\nafter‸`), doc).toEqual([doc])
+    }
+    // markdown-it writes a quote in text as &quot;, so the value runs on and swallows the closer.
+    expect(texts('<details>\n<summary>S</summary>\n<b title="x\n\nsay "hi"\n\n</details>\n\nafter‸')).toEqual([])
+  })
 })
 
 describe('unfocused editor', () => {

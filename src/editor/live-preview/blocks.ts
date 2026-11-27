@@ -22,22 +22,46 @@ const MATH_FENCES: Record<string, true> = { math: true, latex: true, katex: true
 
 /**
  * Elements whose content the browser reads as text up to an end tag of the same name: raw text, RCDATA and,
- * as the scripting flag is on in Electron, noscript. Script and plaintext have their own rules.
+ * as the scripting flag is on in Electron, noscript. Script and plaintext have their own rules. A Set, as the
+ * key is a tag name from note text, which must not match an inherited property such as `constructor`.
  */
-const RAW_TEXT: Record<string, true> = {
-  style: true,
-  textarea: true,
-  title: true,
-  xmp: true,
-  iframe: true,
-  noembed: true,
-  noframes: true,
-  noscript: true,
-}
+const RAW_TEXT = new Set(['style', 'textarea', 'title', 'xmp', 'iframe', 'noembed', 'noframes', 'noscript'])
 
 /** Block and inline nodes that markdown-it writes into its HTML as their source text. */
-const HTML_BLOCK_NODES: Record<string, true> = { HTMLBlock: true, CommentBlock: true, ProcessingInstructionBlock: true }
-const INLINE_HTML_NODES: Record<string, true> = { HTMLTag: true, Comment: true, ProcessingInstruction: true }
+const HTML_NODES: Record<string, true> = {
+  HTMLBlock: true,
+  CommentBlock: true,
+  ProcessingInstructionBlock: true,
+  HTMLTag: true,
+  Comment: true,
+  ProcessingInstruction: true,
+}
+/** Nodes whose content markdown-it writes as escaped text, with no markup inside. */
+const TEXT_NODES: Record<string, true> = {
+  FencedCode: true,
+  CodeBlock: true,
+  InlineCode: true,
+  InlineMath: true,
+  BlockMath: true,
+}
+/** Nodes that markdown-it writes with a quoted attribute: targets, heading ids, code classes, checkboxes, KaTeX. */
+const QUOTED_MARKUP: Record<string, true> = {
+  Link: true,
+  Image: true,
+  Autolink: true,
+  ATXHeading1: true,
+  ATXHeading2: true,
+  ATXHeading3: true,
+  ATXHeading4: true,
+  ATXHeading5: true,
+  ATXHeading6: true,
+  SetextHeading1: true,
+  SetextHeading2: true,
+  FencedCode: true,
+  Task: true,
+  InlineMath: true,
+  BlockMath: true,
+}
 
 /**
  * Widgets that replace source: images, task checkboxes, horizontal rules, tables, math, mermaid and top-level
@@ -189,44 +213,59 @@ export interface DetailsConstruct {
  * every `details` tag opened since then is closed (nesting counted), so sections written back to back in one
  * HTML block form one construct. When no block end closes them all, a construct whose matching `</details>`
  * was found ends at the last block where all its sections were closed, so the sections before one that is
- * never closed stay matched. Tags count as the browser reads the fragment markdown-it renders: the HTML
- * blocks, comment and processing-instruction blocks and the inline HTML of paragraphs (in emphasis and links
- * too) are scanned as one text in document order, so a comment, raw-text element, attribute value or tag
- * left open in one block runs on into the next, and the start tag of any other Markdown block ends an open
- * tag. Tags never count in code, comments, bogus comments, attribute values or raw-text content (see
- * `scanDetailsTags`); an unmatched `<details>` starts no construct, and constructs nested in another are left
- * out.
+ * never closed stay matched.
+ *
+ * Tags count as the browser reads the fragment markdown-it renders. The document is scanned as one text that
+ * stands in for that HTML: HTML blocks and inline HTML as written, a `<p>` and `</p>` around every other
+ * block, a `"">` for markup that markdown-it writes with a quoted attribute (`QUOTED_MARKUP`), and other text
+ * with `<`, `>` and `"` blanked, as markdown-it escapes them. So a comment, raw-text element, attribute value
+ * or tag left open in one block runs on into the next until that HTML would end it (an apostrophe in a
+ * paragraph ends a single-quoted value), except that each HTML block outside every open `details` tag starts
+ * afresh, as the widget renders a construct starting there alone. Tags count only in top-level HTML blocks and
+ * paragraphs (in emphasis and links too), never in code, comments, bogus comments, attribute values or
+ * raw-text content (see `scanDetailsTags`); an unmatched `<details>` starts no construct, and constructs nested
+ * in another are left out.
  */
 export function detailsConstructs(state: EditorState): DetailsConstruct[] {
   const doc = state.doc
-  /** The scanned text: each top-level block's HTML, one line break apart, as markdown-it writes it. */
+  /** The scanned text: each top-level block's stand-in HTML, one line break apart. */
   let html = ''
   /**
    * The top-level blocks in document order: where each one's part of `html` starts, whether it is an HTML
-   * block (whose text starts at that offset, so a `<details>` there opens a construct), its first line start
-   * and its last line end.
+   * block (whose text starts at that offset, so a `<details>` there opens a construct), whether tags in it
+   * count, its first line start and its last line end.
    */
-  const blocks: { start: number; htmlBlock: boolean; from: number; to: number }[] = []
-  const addInlineHtml = (node: SyntaxNode) => {
-    for (let child = node.firstChild; child; child = child.nextSibling) {
-      if (INLINE_HTML_NODES[child.name]) html += ` ${state.sliceDoc(child.from, child.to)}`
-      else addInlineHtml(child)
+  const blocks: { start: number; htmlBlock: boolean; counts: boolean; from: number; to: number }[] = []
+  const addRendered = (node: SyntaxNode) => {
+    // A link reference definition renders nothing.
+    if (node.name === 'LinkReference') return
+    if (HTML_NODES[node.name]) {
+      html += state.sliceDoc(node.from, node.to)
+      return
     }
+    const block = node.type.is('Block')
+    if (block) html += '<p>'
+    if (QUOTED_MARKUP[node.name]) html += '"">'
+    let at = node.from
+    if (!TEXT_NODES[node.name]) {
+      for (let child = node.firstChild; child; child = child.nextSibling) {
+        html += escapedText(state.sliceDoc(at, child.from))
+        addRendered(child)
+        at = child.to
+      }
+    }
+    html += escapedText(state.sliceDoc(at, node.to))
+    if (block) html += '</p>'
   }
   for (let node = syntaxTree(state).topNode.firstChild; node; node = node.nextSibling) {
-    // A link reference definition renders nothing.
     if (node.name === 'LinkReference') continue
     if (html !== '') html += '\n'
     const start = html.length
-    if (HTML_BLOCK_NODES[node.name]) html += state.sliceDoc(node.from, node.to)
-    else {
-      // markdown-it writes every other block inside a start tag, which ends a tag an HTML block left open.
-      html += '<p>'
-      if (node.name === 'Paragraph') addInlineHtml(node)
-    }
+    addRendered(node)
     blocks.push({
       start,
       htmlBlock: node.name === 'HTMLBlock',
+      counts: node.name === 'HTMLBlock' || node.name === 'Paragraph',
       from: doc.lineAt(node.from).from,
       to: doc.lineAt(node.to).to,
     })
@@ -265,25 +304,32 @@ export function detailsConstructs(state: EditorState): DetailsConstruct[] {
       current++
     }
   }
-  scanDetailsTags(html, (start, end, closing) => {
-    reach(start)
-    const block = blocks[current]
-    const opener = !closing && block?.htmlBlock && block.start === start ? block : undefined
-    // A tag that the text of another block completes counts in the block holding its `>`.
-    reach(end - 1)
-    if (closing) {
-      depth = Math.max(0, depth - 1)
-      let open = pending[pending.length - 1]
-      while (open && depth <= open.base) {
-        closed.push(open)
-        pending.pop()
-        open = pending[pending.length - 1]
+  const htmlBlockStarts = blocks.filter((block) => block.htmlBlock).map((block) => block.start)
+  scanDetailsTags(
+    html,
+    htmlBlockStarts,
+    () => depth === 0,
+    (start, end, closing) => {
+      reach(start)
+      const block = blocks[current]
+      if (!block?.counts) return
+      const opener = !closing && block.htmlBlock && block.start === start ? block : undefined
+      // A tag that the text of another block completes counts in the block holding its `>`.
+      reach(end - 1)
+      if (closing) {
+        depth = Math.max(0, depth - 1)
+        let open = pending[pending.length - 1]
+        while (open && depth <= open.base) {
+          closed.push(open)
+          pending.pop()
+          open = pending[pending.length - 1]
+        }
+      } else {
+        if (opener) pending.push({ from: opener.from, base: depth })
+        depth++
       }
-    } else {
-      if (opener) pending.push({ from: opener.from, base: depth })
-      depth++
-    }
-  })
+    },
+  )
   reach(html.length)
   settle(blocks[current]?.to ?? 0)
   for (const entry of pending) {
@@ -304,9 +350,22 @@ export function detailsConstructs(state: EditorState): DetailsConstruct[] {
  * `>` (`<?…`, `<!…` such as `<![CDATA[…`, and `</` before a non-letter), attribute values (quoted only right
  * after `=`), and the content of raw-text elements up to an end tag of the same name (script with its escaped
  * and double-escaped states; plaintext runs to the end). A tag name runs to a space, `/` or `>`, and a tag that
- * the text ends inside is no tag.
+ * the text ends inside is no tag. When a skip would run past an offset of `restarts` (ascending) and
+ * `mayRestart()` holds, scanning starts afresh at that offset instead.
  */
-function scanDetailsTags(html: string, onDetails: (start: number, end: number, closing: boolean) => void): void {
+function scanDetailsTags(
+  html: string,
+  restarts: readonly number[],
+  mayRestart: () => boolean,
+  onDetails: (start: number, end: number, closing: boolean) => void,
+): void {
+  let nextRestart = 0
+  /** The first offset of `restarts` after `from` and before `to`, when scanning may start afresh there; else -1. */
+  const restartBetween = (from: number, to: number) => {
+    while ((restarts[nextRestart] ?? Number.POSITIVE_INFINITY) <= from) nextRestart++
+    const restart = restarts[nextRestart] ?? Number.POSITIVE_INFINITY
+    return restart < to && mayRestart() ? restart : -1
+  }
   for (let at = html.indexOf('<'); at !== -1; ) {
     const next = html.charAt(at + 1)
     let resume: number
@@ -325,12 +384,20 @@ function scanDetailsTags(html: string, onDetails: (start: number, end: number, c
         let nameTo = nameFrom + 1
         while (nameTo < html.length && !endsTagName(html.charAt(nameTo))) nameTo++
         const end = tagEnd(html, nameTo)
-        if (end === -1) return
-        const name = html.slice(nameFrom, nameTo).toLowerCase()
-        if (name === 'details') onDetails(at, end, closing)
-        resume = closing ? end : rawTextEnd(html, name, end)
+        const restart = restartBetween(at, end === -1 ? Number.POSITIVE_INFINITY : end)
+        if (restart !== -1) {
+          resume = restart
+        } else if (end === -1) {
+          return
+        } else {
+          const name = html.slice(nameFrom, nameTo).toLowerCase()
+          if (name === 'details') onDetails(at, end, closing)
+          resume = closing ? end : rawTextEnd(html, name, end)
+        }
       }
     }
+    const restart = restartBetween(at, resume)
+    if (restart !== -1) resume = restart
     at = html.indexOf('<', resume)
   }
 }
@@ -347,6 +414,11 @@ function commentEnd(html: string, from: number): number {
     dashes = html.indexOf('--', after)
   }
   return html.length
+}
+
+/** `text` as markdown-it writes it, with the characters it escapes (`<`, `>`, `"`) blanked; `&` is left as is. */
+function escapedText(text: string): string {
+  return text.replace(/[<>"]/g, ' ')
 }
 
 /** The offset after the first `>` at or after `from`, or the text's length. */
@@ -401,7 +473,7 @@ function isTagNameAt(html: string, at: number, name: string): boolean {
 function rawTextEnd(html: string, name: string, from: number): number {
   if (name === 'plaintext') return html.length
   if (name === 'script') return scriptEnd(html, from)
-  if (!RAW_TEXT[name]) return from
+  if (!RAW_TEXT.has(name)) return from
   for (let at = html.indexOf('</', from); at !== -1; at = html.indexOf('</', at + 2)) {
     if (isTagNameAt(html, at + 2, name)) return at
   }
