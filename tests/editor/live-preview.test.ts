@@ -469,6 +469,18 @@ describe('details widgets', () => {
       expect(texts(`${doc}\n\nafter‸`), inner).toEqual([doc])
     }
   })
+
+  it('ends the elements inside the details a </details> closes, so later tags there count outside them', () => {
+    // The list item's closer closes the quote's details and ends the list item: the next opener is the quote's.
+    const quote =
+      '<details>\n<summary>S</summary>\n\n> x <details>\n>\n> - a\n>   </details><details>\n>\n> y </details>'
+    const doc = `${quote}\n\nbody\n\n</details>`
+    expect(texts(`${doc}\n\nafter‸`)).toEqual([doc])
+    // The quote's closer closes N and ends the quote, so the next opener stays open: the last closer is its, not
+    // S's, and N runs on to it as back-to-back sections do, while S is never closed.
+    const nested = '<details>\n<summary>N</summary>\n\n> </details><details>\n\n</details>'
+    expect(texts(`<details>\n<summary>S</summary>\n\n${nested}\n\nafter‸`)).toEqual([nested])
+  })
 })
 
 describe('unfocused editor', () => {

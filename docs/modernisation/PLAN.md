@@ -145,7 +145,8 @@ returns `{ view, setDoc(doc, { preserveSelection }), setReadOnly, setTheme, focu
   script, style, textarea, title, xmp, iframe, noembed, noframes, noscript and plaintext; each skip stops at
   the next HTML block where the scan may start afresh, so the scan stays linear. In a heading, quote or list
   item, a `<details>` closes at that element's end, and a `</details>` with none open in it closes one opened
-  outside, which can end a construct at the top-level block holding it, as in the browser. Sections written back
+  outside, which can end a construct at the top-level block holding it; the elements inside a details that a
+  `</details>` closes end with it, as in the browser. Sections written back
   to back in one HTML block form one construct, and when no block end closes
   them all, a construct whose matching `</details>` was found ends at the last block where all its sections
   were closed. The widget (`DetailsWidget`) covers the construct's full lines; an unmatched `<details>`, one

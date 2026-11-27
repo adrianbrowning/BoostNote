@@ -244,8 +244,9 @@ export interface DetailsConstruct {
  * table do not count, and in a heading, blockquote or list item (`DETAILS_SCOPES`, nested ones included) they
  * count as the browser reads them there: a `<details>` is closed at that element's end, so it neither nests
  * what follows nor starts a construct, and a `</details>` closes the last one still open in an element holding
- * it, or else one opened outside, which ends a construct at the line end of the top-level block holding it.
- * An unmatched `<details>` starts no construct, and constructs nested in another are left out.
+ * it, or else one opened outside, which ends a construct at the line end of the top-level block holding it; the
+ * elements inside the details it closes end with it, so later tags in them count outside them. An unmatched
+ * `<details>` starts no construct, and constructs nested in another are left out.
  */
 export function detailsConstructs(state: EditorState): DetailsConstruct[] {
   const doc = state.doc
@@ -361,12 +362,16 @@ export function detailsConstructs(state: EditorState): DetailsConstruct[] {
       // A tag that the text of another block completes counts in the block holding its `>`.
       reach(end - 1)
       if (closing) {
+        // The browser pops the elements inside the details it closes, so later tags in them count outside.
         const owner = holders.findLast((scope) => scope.open > 0)
         if (owner) {
           owner.open--
+          holders.length = holders.indexOf(owner) + 1
           return
         }
-        depth = Math.max(0, depth - 1)
+        if (depth === 0) return
+        holders.length = 0
+        depth--
         let open = pending[pending.length - 1]
         while (open && depth <= open.base) {
           closed.push(open)
