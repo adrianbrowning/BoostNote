@@ -501,8 +501,9 @@ The markdown-it configuration (html, linkify, footnotes, math, task lists, headi
 the same parser: `renderMarkdownFragment(source, { resolveAssetUrl, idPrefix })`
 (`src/editor/render/fragment.ts`, markdown-it served through `remix.json` `allowPackages`) renders a
 Markdown string to a `DocumentFragment` through `sanitizeHtmlFragment`, with KaTeX inserted after
-sanitising through nonce slot tokens, fenced code (mermaid too) as escaped text in
-`<pre class="code-block">` without syntax colours, relative image `src`s through `resolveAssetUrl` and
+sanitising through nonce slot tokens, fenced code other than ```` ```math ```` (mermaid included) as escaped
+text in `<pre class="code-block">` without syntax colours, a ```` ```math ```` fence as KaTeX block math as in
+the export, relative image `src`s through `resolveAssetUrl` and
 relative link `href`s as written. A footnote reference renders against the definitions in that string
 alone. A parity test holds it to `renderMarkdown`'s output.
 

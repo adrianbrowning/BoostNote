@@ -26,6 +26,7 @@ const CORPUS = [
   '- [ ] todo\n- [x] done\n',
   '| a | b | c |\n|:-|:-:|-:|\n| 1 | 2 | 3 |\n',
   'inline $x^2$ math\n',
+  'a $$x^2$$ b\n',
   '$$\n\\int_0^1 x\\,dx\n$$\n',
   '```math\nx^2\n```\n',
   'see[^1]\n\n[^1]: the note\n',
@@ -45,9 +46,16 @@ describe('renderMarkdownFragment', () => {
   })
 
   it('renders fenced code, mermaid included, as escaped text without highlight spans', () => {
-    expect([fragment('```js\nconst a = 1 < 2\n```\n'), fragment('```mermaid\ngraph TD\n  A --> B\n```\n')]).toEqual([
+    expect([
+      fragment('```js\nconst a = 1 < 2\n```\n'),
+      fragment('```mermaid\ngraph TD\n  A --> B\n```\n'),
+      fragment('```html\n<b>x</b><script>alert(1)</script>\n```\n'),
+      fragment('```\na < b\n```\n'),
+    ]).toEqual([
       '<pre class="code-block"><code class="language-js">const a = 1 &lt; 2\n</code></pre>\n',
       '<pre class="code-block"><code class="language-mermaid">graph TD\n  A --&gt; B\n</code></pre>\n',
+      '<pre class="code-block"><code class="language-html">&lt;b&gt;x&lt;/b&gt;&lt;script&gt;alert(1)&lt;/script&gt;\n</code></pre>\n',
+      '<pre class="code-block"><code>a &lt; b\n</code></pre>\n',
     ])
   })
 

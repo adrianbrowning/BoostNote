@@ -3,12 +3,26 @@
  * (`renderMarkdownFragment`): raw HTML, linkify autolinks, footnotes, math with the editor's rules, GitHub
  * task lists and heading ids. Browser-safe (no `node:` imports), served to the page through `remix.json`
  * `allowFiles`; markdown-it and its dependencies come through `allowPackages`. Each caller sets its own
- * renderer rules for `math_inline`, `math_block` and `fence`.
+ * renderer rules for `math_inline`, `math_block` and `fence`, building their markup with the helpers below.
  */
-import markdownit, { type MarkdownIt, type StateCore } from 'markdown-it'
+import markdownit, { type MarkdownIt, type StateCore, type Token } from 'markdown-it'
 import footnote from 'markdown-it-footnote'
 
 import { mathPlugin } from './markdown-math.ts'
+
+/** `text` escaped for HTML text and attribute values. */
+export const escapeHtml = (text: string) =>
+  text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+
+/** First word of a fence's info string, lowercased (```` ```JS title ```` → `js`); `''` when none. */
+export const fenceLanguage = (token: Token) => token.info.trim().split(/\s+/)[0]?.toLowerCase() ?? ''
+
+/** Wrapper of block math (`$$…$$` block and ```` ```math ````) around its rendered `inner` HTML. */
+export const mathBlockHtml = (inner: string) => `<div class="math-block">${inner}</div>\n`
+
+/** Wrapper of a code fence around its rendered `inner` HTML, with a `language-x` class unless `language` is `''`. */
+export const codeBlockHtml = (language: string, inner: string) =>
+  `<pre class="code-block"><code${language === '' ? '' : ` class="language-${escapeHtml(language)}"`}>${inner}</code></pre>\n`
 
 /** `- [ ] item` / `- [x] item`: a disabled checkbox and the classes GitHub uses. */
 function taskLists(state: StateCore): void {

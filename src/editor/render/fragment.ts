@@ -1,6 +1,6 @@
 import type { Env } from 'markdown-it'
 
-import { createMarkdownIt } from '../../shared/markdown-it.ts'
+import { codeBlockHtml, createMarkdownIt, escapeHtml, fenceLanguage, mathBlockHtml } from '../../shared/markdown-it.ts'
 import { renderMath } from './math.ts'
 import { sanitizeHtmlFragment } from './sanitize.ts'
 
@@ -19,9 +19,6 @@ interface FragmentEnv extends Env {
   nonce: string
 }
 
-const escapeHtml = (text: string) =>
-  text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
-
 function slot(env: FragmentEnv, tex: string, display: boolean): string {
   env.math.push({ tex, display })
   return `\uE000${env.nonce}:${env.math.length - 1}\uE001`
@@ -36,22 +33,22 @@ md.renderer.rules.math_inline = (tokens, index, _options, env) => {
 }
 md.renderer.rules.math_block = (tokens, index, _options, env) => {
   const token = tokens[index]
-  return token ? `<div class="math-block">${slot(env as FragmentEnv, token.content, true)}</div>\n` : ''
+  return token ? mathBlockHtml(slot(env as FragmentEnv, token.content, true)) : ''
 }
 md.renderer.rules.fence = (tokens, index, _options, env) => {
   const token = tokens[index]
   if (!token) return ''
-  const language = token.info.trim().split(/\s+/)[0]?.toLowerCase() ?? ''
-  if (language === 'math') return `<div class="math-block">${slot(env as FragmentEnv, token.content, true)}</div>\n`
-  const languageClass = language === '' ? '' : ` class="language-${escapeHtml(language)}"`
-  return `<pre class="code-block"><code${languageClass}>${escapeHtml(token.content)}</code></pre>\n`
+  const language = fenceLanguage(token)
+  if (language === 'math') return mathBlockHtml(slot(env as FragmentEnv, token.content, true))
+  return codeBlockHtml(language, escapeHtml(token.content))
 }
 
 /**
  * `source` (Markdown, e.g. one HTML construct of a note) rendered for the live preview with the export's
  * markdown-it configuration, as a new DocumentFragment: the HTML goes through `sanitizeHtmlFragment`,
  * a relative image `src` becomes `resolveAssetUrl`'s URL, a relative link `href` stays as written, and
- * fenced code (mermaid too) stays escaped text in `<pre class="code-block">` without syntax colours.
+ * fenced code other than ```` ```math ```` (mermaid included) stays escaped text in `<pre class="code-block">`
+ * without syntax colours, and a ```` ```math ```` fence renders as KaTeX block math, as in the export.
  * Math is rendered with the editor's KaTeX call and inserted after sanitising, through slot tokens
  * carrying a per-render random nonce. A footnote reference renders against the definitions in `source` alone.
  */

@@ -1,10 +1,10 @@
 import { randomBytes } from 'node:crypto'
-import type { Env, Token } from 'markdown-it'
+import type { Env } from 'markdown-it'
 import sanitizeHtml from 'sanitize-html'
 
 import { renderMath } from '../editor/render/math.ts'
 import { HTML_POLICY } from '../shared/html-policy.ts'
-import { createMarkdownIt } from '../shared/markdown-it.ts'
+import { codeBlockHtml, createMarkdownIt, escapeHtml, fenceLanguage, mathBlockHtml } from '../shared/markdown-it.ts'
 import { isRelativeLink, parentOf, relativeId, resolveNoteLink, splitNoteExtension } from '../shared/vault-ids.ts'
 import { parseNoteText } from '../vault/frontmatter.ts'
 import { highlight, loadLanguages } from './highlight.ts'
@@ -38,15 +38,10 @@ interface RenderEnv extends Env {
   hasMath: boolean
 }
 
-const escapeHtml = (text: string) =>
-  text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
-
 function slot(env: RenderEnv, html: string): string {
   env.slots.push(html)
   return `\uE000${env.nonce}:${env.slots.length - 1}\uE001`
 }
-
-const fenceLanguage = (token: Token) => token.info.trim().split(/\s+/)[0]?.toLowerCase() ?? ''
 
 const md = createMarkdownIt()
 
@@ -63,7 +58,7 @@ md.renderer.rules.math_block = (tokens, index, _options, env) => {
   if (!token) return ''
   const state = env as RenderEnv
   state.hasMath = true
-  return `<div class="math-block">${slot(state, renderMath(token.content, true))}</div>\n`
+  return mathBlockHtml(slot(state, renderMath(token.content, true)))
 }
 md.renderer.rules.fence = (tokens, index, _options, env) => {
   const token = tokens[index]
@@ -72,7 +67,7 @@ md.renderer.rules.fence = (tokens, index, _options, env) => {
   const language = fenceLanguage(token)
   if (language === 'math') {
     state.hasMath = true
-    return `<div class="math-block">${slot(state, renderMath(token.content, true))}</div>\n`
+    return mathBlockHtml(slot(state, renderMath(token.content, true)))
   }
   const diagram = language === 'mermaid' ? state.mermaid.get(token.content) : undefined
   if (diagram && 'svg' in diagram) return `<div class="mermaid-diagram">${slot(state, diagram.svg)}</div>\n`
@@ -82,11 +77,7 @@ md.renderer.rules.fence = (tokens, index, _options, env) => {
       `<div class="mermaid-error"><p>Mermaid: ${escapeHtml(diagram.error)}</p><pre><code>${escapeHtml(token.content)}</code></pre></div>\n`,
     )
   }
-  const languageClass = language === '' ? '' : ` class="language-${escapeHtml(language)}"`
-  return slot(
-    state,
-    `<pre class="code-block"><code${languageClass}>${highlight(token.content, token.info)}</code></pre>\n`,
-  )
+  return slot(state, codeBlockHtml(language, highlight(token.content, token.info)))
 }
 
 /**
