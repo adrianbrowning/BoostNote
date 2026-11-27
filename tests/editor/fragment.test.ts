@@ -27,6 +27,7 @@ const CORPUS = [
   '| a | b | c |\n|:-|:-:|-:|\n| 1 | 2 | 3 |\n',
   'inline $x^2$ math\n',
   '$$\n\\int_0^1 x\\,dx\n$$\n',
+  '```math\nx^2\n```\n',
   'see[^1]\n\n[^1]: the note\n',
   'visit https://example.com today\n',
   '<div onclick="alert(1)">hi<script>alert(1)</script></div>\n',
