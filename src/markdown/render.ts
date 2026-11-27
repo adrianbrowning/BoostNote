@@ -4,6 +4,7 @@ import footnote from 'markdown-it-footnote'
 import sanitizeHtml from 'sanitize-html'
 
 import { renderMath } from '../editor/render/math.ts'
+import { HTML_POLICY } from '../shared/html-policy.ts'
 import { isRelativeLink, parentOf, relativeId, resolveNoteLink, splitNoteExtension } from '../shared/vault-ids.ts'
 import { parseNoteText } from '../vault/frontmatter.ts'
 import { highlight, loadLanguages } from './highlight.ts'
@@ -143,29 +144,34 @@ md.renderer.rules.fence = (tokens, index, _options, env) => {
   )
 }
 
-const TEXT_ALIGN = { 'text-align': [/^(?:left|right|center)$/] }
-
-/** Allow-list for raw HTML in notes (and everything markdown-it emits). Scripts, styles, frames, forms and event handlers go. */
-const SANITIZE: sanitizeHtml.IOptions = {
-  allowedTags: [...sanitizeHtml.defaults.allowedTags, 'img', 'input', 'del', 'ins', 'details', 'summary'],
-  allowedAttributes: {
-    a: ['href', 'title', 'id'],
-    img: ['src', 'alt', 'title', 'width', 'height'],
-    input: ['type', 'checked', 'disabled'],
-    ol: ['start'],
-    details: ['open'],
-    th: ['style', 'colspan', 'rowspan'],
-    td: ['style', 'colspan', 'rowspan'],
-    '*': ['id', 'class'],
-  },
-  allowedClasses: {
-    '*': ['footnote*', 'task-list-item*', 'contains-task-list', 'language-*', 'math-block', 'mermaid-*', 'code-block'],
-  },
-  allowedStyles: { th: TEXT_ALIGN, td: TEXT_ALIGN },
-  allowedSchemes: ['http', 'https', 'mailto'],
-  allowedSchemesByTag: { img: ['http', 'https', 'data'] },
-  allowProtocolRelative: false,
-  exclusiveFilter: (frame) => frame.tag === 'input' && frame.attribs.type !== 'checkbox',
+/**
+ * sanitize-html options for the shared allow-list (`HTML_POLICY`): an `input` that is not a checkbox
+ * goes, the rest get `disabled`. `transformTags` adds tag rewrites that run before the allow-list.
+ */
+export function sanitizeOptions(transformTags: sanitizeHtml.IOptions['transformTags'] = {}): sanitizeHtml.IOptions {
+  const policy = HTML_POLICY
+  // sanitize-html's defaults already keep `booleanAttributes` and `allowedEmptyAttributes` empty, and drop other empty values.
+  return {
+    allowedTags: [...policy.allowedTags],
+    allowedAttributes: Object.fromEntries(Object.entries(policy.allowedAttributes).map(([tag, a]) => [tag, [...a]])),
+    allowedClasses: { '*': [...policy.allowedClasses] },
+    allowedStyles: Object.fromEntries(
+      Object.entries(policy.allowedStyles).map(([tag, styles]) => [
+        tag,
+        Object.fromEntries(Object.entries(styles).map(([property, value]) => [property, [value]])),
+      ]),
+    ),
+    allowedSchemes: [...policy.allowedSchemes],
+    allowedSchemesByTag: Object.fromEntries(Object.entries(policy.allowedSchemesByTag).map(([t, s]) => [t, [...s]])),
+    allowedSchemesAppliedToAttributes: [...policy.urlAttributes],
+    allowProtocolRelative: policy.allowProtocolRelative,
+    nonTextTags: [...policy.nonTextTags],
+    exclusiveFilter: (frame) => frame.tag === 'input' && frame.attribs.type !== policy.inputType,
+    transformTags: {
+      input: (tagName, attribs) => ({ tagName, attribs: { ...attribs, disabled: '' } }),
+      ...transformTags,
+    },
+  }
 }
 
 /**
@@ -197,9 +203,9 @@ export async function renderMarkdown(markdown: string, options: RenderOptions = 
 
   const images: string[] = []
   const imageToken = (index: number) => `\uE000${env.nonce}:img${index}\uE001`
-  const sanitized = sanitizeHtml(md.renderer.render(tokens, md.options, env), {
-    ...SANITIZE,
-    transformTags: {
+  const sanitized = sanitizeHtml(
+    md.renderer.render(tokens, md.options, env),
+    sanitizeOptions({
       img: (tagName, attribs) => {
         const src = attribs.src ?? ''
         if (!options.resolveImage || !isRelativeLink(src)) return { tagName, attribs }
@@ -211,9 +217,8 @@ export async function renderMarkdown(markdown: string, options: RenderOptions = 
         const next = href !== undefined && isRelativeLink(href) ? options.rewriteLink?.(href) : undefined
         return { tagName, attribs: next === undefined ? attribs : { ...attribs, href: next } }
       },
-      input: (tagName, attribs) => ({ tagName, attribs: { ...attribs, disabled: '' } }),
-    },
-  })
+    }),
+  )
 
   const resolved = await Promise.all(
     images.map(async (src) => (await options.resolveImage?.(src).catch(() => undefined)) ?? src),

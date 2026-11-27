@@ -487,10 +487,13 @@ editor's own KaTeX call, and fenced code highlighted server-side with the editor
 
 Sanitising: markdown-it runs with `html: true`, then `sanitize-html` applies an allow-list (no
 scripts, styles, frames, forms, event handlers or `javascript:`; `input` only as a disabled checkbox;
-classes limited to the ones the renderer emits; `text-align` the only style). Generated KaTeX,
-highlighted code and mermaid SVG are inserted *after* sanitising through slot tokens carrying a
-per-render random nonce, so a note cannot forge one. Relative image `src`s are resolved after
-sanitising too (`resolveImage`, async); relative link `href`s go through `rewriteLink`.
+classes limited to the ones the renderer emits; `text-align` the only style). The allow-list is plain
+data in `src/shared/html-policy.ts` (`HTML_POLICY`); the browser reads it too, through
+`sanitizeHtmlFragment` (`src/editor/render/sanitize.ts`), a DOM walker over an inert `<template>` that
+builds a new `DocumentFragment` from the allowed nodes (a parity test holds both sanitizers to the same
+output). Generated KaTeX, highlighted code and mermaid SVG are inserted *after* sanitising through slot
+tokens carrying a per-render random nonce, so a note cannot forge one. Relative image `src`s are resolved
+after sanitising too (`resolveImage`, async); relative link `href`s go through `rewriteLink`.
 
 `htmlDocument` wraps the body in a standalone page: inline CSS (the editor's light palette), KaTeX's
 stylesheet with its WOFF2 fonts inlined as `data:` URIs (only when the note has math), and a CSP meta

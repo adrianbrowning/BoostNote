@@ -1,0 +1,191 @@
+// @vitest-environment happy-dom
+import sanitizeHtml from 'sanitize-html'
+import { describe, expect, it } from 'vitest'
+
+import { sanitizeHtmlFragment } from '../../src/editor/render/sanitize.ts'
+import { sanitizeOptions } from '../../src/markdown/render.ts'
+
+/** The fragment serialized as HTML. */
+function serialize(fragment: DocumentFragment): string {
+  const box = document.createElement('div')
+  box.append(fragment)
+  return box.innerHTML
+}
+
+const clean = (html: string) => serialize(sanitizeHtmlFragment(html))
+
+describe('sanitizeHtmlFragment tags', () => {
+  it('returns a DocumentFragment', () => {
+    expect(sanitizeHtmlFragment('<p>a</p>')).toBeInstanceOf(DocumentFragment)
+  })
+
+  it.each([
+    ['<script>alert(1)</script>after', 'after'],
+    ['<style>p { color: red }</style>after', 'after'],
+    ['<iframe src="https://e.com"></iframe>after', 'after'],
+    ['<object data="x.swf">fallback</object>', 'fallback'],
+    ['<embed src="x.swf">after', 'after'],
+    ['<form action="https://e.com"><b>in</b></form>', '<b>in</b>'],
+    ['<svg><circle r="1"></circle>t</svg>', 't'],
+    ['<math><mi>x</mi></math>', 'x'],
+    ['<blink>text</blink>', 'text'],
+    ['<details open><summary>S</summary>D</details>', '<details open=""><summary>S</summary>D</details>'],
+  ])('%s → %s', (input, output) => {
+    expect(clean(input)).toBe(output)
+  })
+})
+
+describe('sanitizeHtmlFragment attributes', () => {
+  it.each([
+    ['<b onclick="alert(1)">x</b>', '<b>x</b>'],
+    ['<img src="x.png" onerror="alert(1)">', '<img src="x.png">'],
+    ['<div style="color:red">x</div>', '<div>x</div>'],
+    [
+      '<table><tbody><tr><th style="text-align:center">h</th><td style="color:red">d</td></tr></tbody></table>',
+      '<table><tbody><tr><th style="text-align:center">h</th><td>d</td></tr></tbody></table>',
+    ],
+    ['<sup class="footnote-ref">1</sup>', '<sup class="footnote-ref">1</sup>'],
+    ['<span class="evil">s</span>', '<span>s</span>'],
+    ['<span class="evil language-js">s</span>', '<span class="language-js">s</span>'],
+    ['<a href="" title="">x</a>', '<a>x</a>'],
+    ['<img src="x.png" alt="">', '<img src="x.png" alt="">'],
+  ])('%s → %s', (input, output) => {
+    expect(clean(input)).toBe(output)
+  })
+})
+
+describe('sanitizeHtmlFragment URLs', () => {
+  it.each([
+    '<a href="javascript:alert(1)">x</a>',
+    '<a href="jav&#x61;script:alert(1)">x</a>',
+    '<a href=" javascript:alert(1)">x</a>',
+    '<a href="&#x01;javascript:alert(1)">x</a>',
+    '<a href="java\tscript:alert(1)">x</a>',
+    '<a href="JavaScript:alert(1)">x</a>',
+    '<a href="vbscript:msgbox(1)">x</a>',
+    '<a href="data:text/html,<script>alert(1)</script>">x</a>',
+    '<a href="//evil.example">x</a>',
+    '<a href="\\\\evil.example">x</a>',
+  ])('removes the href of %s', (input) => {
+    expect(clean(input)).toBe('<a>x</a>')
+  })
+
+  it.each([
+    ['<a href="https://e.com/x">x</a>', '<a href="https://e.com/x">x</a>'],
+    ['<a href="mailto:a@e.com">x</a>', '<a href="mailto:a@e.com">x</a>'],
+    ['<a href="other.md#x">x</a>', '<a href="other.md#x">x</a>'],
+    ['<a href="#fn1">x</a>', '<a href="#fn1">x</a>'],
+    ['<img src="data:image/png;base64,AA">', '<img src="data:image/png;base64,AA">'],
+    ['<img src="javascript:alert(1)">', '<img>'],
+    ['<img src="//evil.example/x.png">', '<img>'],
+  ])('%s → %s', (input, output) => {
+    expect(clean(input)).toBe(output)
+  })
+})
+
+describe('sanitizeHtmlFragment inputs', () => {
+  it.each([
+    ['<input type="text" value="x">after', 'after'],
+    ['<input>after', 'after'],
+    ['<input type="checkbox">', '<input type="checkbox" disabled="">'],
+    ['<input type="checkbox" checked>', '<input type="checkbox" checked="" disabled="">'],
+    ['<input disabled type="checkbox">', '<input disabled="" type="checkbox">'],
+  ])('%s → %s', (input, output) => {
+    expect(clean(input)).toBe(output)
+  })
+})
+
+describe('sanitizeHtmlFragment hooks', () => {
+  const run = (html: string) => {
+    const seen: string[] = []
+    const fragment = sanitizeHtmlFragment(html, {
+      image: (src) => {
+        seen.push(`image ${src}`)
+        return `asset:${src}`
+      },
+      link: (href) => {
+        seen.push(`link ${href}`)
+        return `note:${href}`
+      },
+    })
+    return { seen, html: serialize(fragment) }
+  }
+
+  it('rewrites a relative img src and a relative a href through the hooks', () => {
+    expect(run('<img src="./my note.assets/a.png"><a href="../other.md#x">o</a>')).toEqual({
+      seen: ['image ./my note.assets/a.png', 'link ../other.md#x'],
+      html: '<img src="asset:./my note.assets/a.png"><a href="note:../other.md#x">o</a>',
+    })
+  })
+
+  it('keeps an absolute src or href away from the hooks', () => {
+    expect(run('<img src="https://e.com/a.png"><a href="https://e.com/x">o</a>')).toEqual({
+      seen: [],
+      html: '<img src="https://e.com/a.png"><a href="https://e.com/x">o</a>',
+    })
+  })
+
+  it('keeps the value when a hook returns undefined', () => {
+    const html = serialize(sanitizeHtmlFragment('<img src="a.png">', { image: () => undefined }))
+    expect(html).toBe('<img src="a.png">')
+  })
+})
+
+/** Every hostile input the tests above name, and GFM-shaped HTML as markdown-it emits it. */
+const CORPUS = [
+  '<script>alert(1)</script>after',
+  '<style>p { color: red }</style>after',
+  '<iframe src="https://e.com"></iframe>after',
+  '<iframe src="https://e.com"><b>fallback</b> <script>alert(1)</script></iframe>',
+  '<object data="x.swf">fallback</object>',
+  '<embed src="x.swf">after',
+  '<form action="https://e.com"><b>in</b></form>',
+  '<svg><circle r="1"></circle>t</svg>',
+  '<svg><style><img src=x onerror="alert(1)"></style></svg>',
+  '<math><mi>x</mi></math>',
+  '<input type="text" value="x">',
+  '<input type="checkbox">',
+  '<input type="checkbox" checked disabled>',
+  '<b onclick="alert(1)">x</b>',
+  '<img src="x.png" onerror="alert(1)">',
+  '<div style="color:red">x</div>',
+  '<table><tbody><tr><th style="text-align:center">h</th><td style="color:red">d</td></tr></tbody></table>',
+  '<a href="javascript:alert(1)">x</a>',
+  '<a href="jav&#x61;script:alert(1)">x</a>',
+  '<a href=" javascript:alert(1)">x</a>',
+  '<a href="&#x01;javascript:alert(1)">x</a>',
+  '<a href="vbscript:msgbox(1)">x</a>',
+  '<a href="data:text/html,x">x</a>',
+  '<a href="//evil.example">x</a>',
+  '<img src="data:image/png;base64,AA">',
+  '<img src="javascript:alert(1)">',
+  '<details open><summary>S</summary>D</details>',
+  '<sup class="footnote-ref"><a href="#fn1" id="fnref1">[1]</a></sup>',
+  '<span class="evil">s</span>',
+  '<blink>text</blink>',
+  '<textarea><b>t</b></textarea><select><option>o</option></select>after',
+  '<a href="" title="">x</a><img src="a.png" alt="">',
+  '<h1 id="hello-world">Hello, World</h1>\n<h2 id="next">Next</h2>\n',
+  '<table>\n<thead>\n<tr>\n<th style="text-align:left">a</th>\n<th style="text-align:right">b</th>\n</tr>\n</thead>\n' +
+    '<tbody>\n<tr>\n<td style="text-align:left">1</td>\n<td style="text-align:right">2</td>\n</tr>\n</tbody>\n</table>\n',
+  '<ul class="contains-task-list">\n<li class="task-list-item"><input class="task-list-item-checkbox" checked="" ' +
+    'disabled="" type="checkbox"> done</li>\n</ul>\n',
+  '<ol start="3">\n<li>a\n<ul>\n<li>b</li>\n</ul>\n</li>\n</ol>\n',
+  '<p><a href="https://e.com" title="t">link</a> <a href="other.md#x">note</a> <a href="mailto:a@e.com">mail</a></p>\n',
+  '<p><img src="https://e.com/a.png" alt="a" title="t" width="10" height="20"> <img src="a.assets/b.png" alt="b"></p>\n',
+  '<pre class="code-block"><code class="language-js">const a = 1 &lt; 2\n</code></pre>\n',
+  '<p><del>gone</del> <ins>new</ins> <code>x</code> <em>e</em> <strong>s</strong></p>\n',
+]
+
+/** `html` as the browser parses and serializes it. */
+function normalize(html: string): string {
+  const template = document.createElement('template')
+  template.innerHTML = html
+  return template.innerHTML
+}
+
+describe('sanitizeHtmlFragment parity with the export sanitizer', () => {
+  it.each(CORPUS)('%s', (input) => {
+    expect(clean(input)).toBe(normalize(sanitizeHtml(input, sanitizeOptions())))
+  })
+})
