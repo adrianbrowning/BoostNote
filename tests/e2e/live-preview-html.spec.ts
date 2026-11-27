@@ -88,3 +88,38 @@ test('the browser sanitizer gives the export sanitizer’s HTML for each corpus 
   )
   for (const { input, browser, exported } of results) expect.soft(browser, input).toBe(exported)
 })
+
+test.describe('a details body link', () => {
+  const LINKED = '<details>\n<summary>More</summary>\n\nSee [other](other.md) here.\n\n</details>'
+  // No Markdown markers outside the construct, which the editor would hide: every line shows as written.
+  const NOTE = `Intro paragraph.\n\n${LINKED}\n\nAfter paragraph.\n`
+  test.use({ files: { 'linked.md': NOTE } })
+
+  test('keeps Tab, Enter and Backspace off the note; an arrow key shows the source', async ({ app }) => {
+    const { page } = app
+    await page.locator('[data-note="linked.md"]').click()
+    const editor = page.locator('[data-editor] .cm-content')
+    const details = editor.getByRole('group')
+    const summary = details.getByText('More', { exact: true })
+    const link = details.getByRole('link', { name: 'other' })
+    await expect(summary).toBeVisible()
+    // Tab in the editor text indents, so the summary is focused directly; from there on the browser moves focus.
+    await summary.focus()
+    await page.keyboard.press('Enter')
+    await expect(link).toBeVisible()
+    await page.keyboard.press('Tab')
+    await expect(link).toBeFocused()
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('Backspace')
+    await expect(link).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(link).not.toBeFocused()
+    await page.keyboard.press('Shift+Tab')
+    await expect(link).toBeFocused()
+    await expect(details).toHaveCount(1)
+    await page.keyboard.press('ArrowDown')
+    await expect(details).toHaveCount(0)
+    await expect(editor).toBeFocused()
+    await expect.poll(() => editor.locator('.cm-line').allTextContents()).toEqual(NOTE.split('\n'))
+  })
+})
