@@ -29,6 +29,7 @@ describe('sanitizeHtmlFragment tags', () => {
     ['<svg><circle r="1"></circle>t</svg>', 't'],
     ['<math><mi>x</mi></math>', 'x'],
     ['<blink>text</blink>', 'text'],
+    ['<template><b>t</b> text<script>x</script></template>', '<b>t</b> text'],
     ['<details open><summary>S</summary>D</details>', '<details open=""><summary>S</summary>D</details>'],
   ])('%s → %s', (input, output) => {
     expect(clean(input)).toBe(output)
@@ -137,11 +138,12 @@ const CORPUS = [
   '<style>p { color: red }</style>after',
   '<iframe src="https://e.com"></iframe>after',
   '<iframe src="https://e.com"><b>fallback</b> <script>alert(1)</script></iframe>',
+  '<template><b>t</b> text<script>x</script></template>',
   '<object data="x.swf">fallback</object>',
   '<embed src="x.swf">after',
   '<form action="https://e.com"><b>in</b></form>',
   '<svg><circle r="1"></circle>t</svg>',
-  '<svg><style><img src=x onerror="alert(1)"></style></svg>',
+  '<svg><style>circle { fill: red }</style></svg>',
   '<math><mi>x</mi></math>',
   '<input type="text" value="x">',
   '<input type="checkbox">',

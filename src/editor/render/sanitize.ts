@@ -43,7 +43,12 @@ function copyElement(element: Element, to: Node, hooks: SanitizeHooks): void {
   const tag = element.localName.toLowerCase()
   if (DROPPED_TAGS.has(tag)) return
   if (!ALLOWED_TAGS.has(tag)) {
-    copyChildren(element, to, hooks)
+    // A template's children live in its `content`. A browser reads an iframe's children as raw text, which
+    // sanitize-html sanitizes as HTML; a parser that reads them as elements (happy-dom) leaves no text child.
+    if (tag === 'template') copyChildren((element as HTMLTemplateElement).content, to, hooks)
+    else if (tag === 'iframe' && element.childNodes.length === 1 && element.firstChild?.nodeType === Node.TEXT_NODE) {
+      to.appendChild(sanitizeHtmlFragment(element.textContent ?? '', hooks))
+    } else copyChildren(element, to, hooks)
     return
   }
   if (tag === 'input' && element.getAttribute('type') !== HTML_POLICY.inputType) return
