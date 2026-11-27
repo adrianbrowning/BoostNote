@@ -173,7 +173,7 @@ describe('sanitizeHtmlFragment hooks', () => {
   })
 })
 
-/** The hostile inputs the tests above name (bar the nested iframes), and GFM-shaped HTML as markdown-it emits it. */
+/** Hostile inputs (tags, attributes, URL schemes, inputs) and GFM-shaped HTML as markdown-it emits it, run through both sanitizers. */
 const CORPUS = [
   '<script>alert(1)</script>after',
   '<style>p { color: red }</style>after',
