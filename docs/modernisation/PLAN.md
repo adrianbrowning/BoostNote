@@ -147,8 +147,9 @@ returns `{ view, setDoc(doc, { preserveSelection }), setReadOnly, setTheme, focu
   (`HTML_POLICY`); note content is never assigned to `innerHTML` of a connected element. A click on a
   summary, or Enter or Space on a focused one (summaries take `tabIndex` 0), opens or closes the disclosure
   in the widget DOM only: the document and the cursor do not change, and `open` in the source sets only the
-  initial state. A click elsewhere in the widget puts the cursor at the construct's start, which shows the
-  source. Mod-click on a link goes through `onOpenLink`; a plain click on a link does not navigate.
+  initial state. A click elsewhere in the widget, or an arrow key on a focused summary, puts the cursor at the
+  construct's start, which shows the source. Mod-click on a link (in the summary too) goes through `onOpenLink`;
+  a plain click on a link does not navigate.
   `tests/e2e/live-preview-html.spec.ts` runs the sanitizer parity corpus in Chromium against sanitize-html.
 - **Syntax.** GFM via `@lezer/markdown` plus a small math extension (`syntax/math.ts`); `$5 and $6`
   stays text. Fenced code highlights with `@codemirror/language-data`, loaded on first use.

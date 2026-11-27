@@ -150,11 +150,22 @@ function toggle(summary: HTMLElement): void {
   details.open = !details.open
 }
 
+const ARROW_KEYS: Record<string, true> = { ArrowUp: true, ArrowDown: true, ArrowLeft: true, ArrowRight: true }
+
+/** A Cmd/Ctrl-press of the main button on a link, which `openLinkOnModClick` opens. */
+const isModLinkPress = (event: Event) =>
+  event instanceof MouseEvent &&
+  event.button === 0 &&
+  (event.metaKey || event.ctrlKey) &&
+  event.target instanceof Element &&
+  event.target.closest('a[href]') !== null
+
 /**
  * A top-level `<details>` construct rendered with `renderMarkdownFragment`. Toggling is view-only: a click on a
  * summary, or Enter or Space on a focused one, opens or closes its disclosure in the widget DOM and never edits
- * the document or moves the cursor. A click elsewhere in the widget puts the cursor at the construct's start,
- * which shows its source. Events in a summary are the widget's own; others reach the editor (Mod-click on links).
+ * the document or moves the cursor. A click elsewhere in the widget, or an arrow key on a focused summary, puts
+ * the cursor at the construct's start, which shows its source. Events in a summary are the widget's own, except a
+ * Cmd/Ctrl-press on a link; others reach the editor, so Mod-click on a link anywhere in it goes to `onOpenLink`.
  */
 export class DetailsWidget extends WidgetType {
   constructor(
@@ -173,33 +184,41 @@ export class DetailsWidget extends WidgetType {
     wrap.append(
       renderMarkdownFragment(this.source, { resolveAssetUrl: this.resolveAssetUrl, idPrefix: 'user-content-' }),
     )
+    const showSource = () => {
+      view.dispatch({
+        selection: { anchor: view.posAtDOM(wrap) },
+        effects: setEditorFocused.of(true),
+        userEvent: 'select',
+      })
+      view.focus()
+    }
     // Toggled by these listeners, not natively: a click made from Enter or Space then cannot toggle twice.
     for (const summary of wrap.querySelectorAll<HTMLElement>('details > summary')) {
       summary.tabIndex = 0
       summary.addEventListener('click', (event) => {
         event.preventDefault()
-        toggle(summary)
+        if (!isModLinkPress(event)) toggle(summary)
       })
       summary.addEventListener('keydown', (event) => {
-        if (event.target !== summary || (event.key !== 'Enter' && event.key !== ' ')) return
-        event.preventDefault()
-        toggle(summary)
+        if (event.target !== summary) return
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault()
+          toggle(summary)
+        } else if (ARROW_KEYS[event.key]) {
+          event.preventDefault()
+          showSource()
+        }
       })
     }
     wrap.addEventListener('mousedown', (event) => {
       if (event.button !== 0 || event.metaKey || event.ctrlKey || summaryAt(event.target)) return
       event.preventDefault()
-      view.dispatch({
-        selection: { anchor: view.posAtDOM(wrap) },
-        effects: setEditorFocused.of(true),
-        userEvent: 'select.pointer',
-      })
-      view.focus()
+      showSource()
     })
     return wrap
   }
   ignoreEvent(event: Event): boolean {
-    return summaryAt(event.target) !== null
+    return summaryAt(event.target) !== null && !(event.type === 'mousedown' && isModLinkPress(event))
   }
 }
 

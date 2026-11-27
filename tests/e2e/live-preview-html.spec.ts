@@ -34,6 +34,26 @@ test('a details block toggles on its summary and shows its exact source on a cli
   expect(lines.slice(start, start + DETAILS.split('\n').length)).toEqual(DETAILS.split('\n'))
 })
 
+test('Enter on a focused details summary toggles it and an arrow key shows its source', async ({ app }) => {
+  const { page } = app
+  await page.locator('[data-note="details.md"]').click()
+  const editor = page.locator('[data-editor] .cm-content')
+  const details = editor.getByRole('group')
+  const summary = details.getByText('More', { exact: true })
+  const body = details.getByText('The hidden body text.')
+  await expect(summary).toBeVisible()
+  await summary.focus()
+  await expect(summary).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(body).toBeVisible()
+  await page.keyboard.press('Space')
+  await expect(body).toBeHidden()
+  await page.keyboard.press('ArrowDown')
+  await expect(details).toHaveCount(0)
+  await expect.poll(() => editor.locator('.cm-line').allTextContents()).toContain('<details>')
+  await expect(editor).toBeFocused()
+})
+
 test('the browser sanitizer gives the export sanitizer’s HTML for each corpus item in Chromium', async ({ app }) => {
   const { page } = app
   await page.locator('[data-note="details.md"]').click()

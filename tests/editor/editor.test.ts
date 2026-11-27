@@ -546,6 +546,37 @@ describe('details widget', () => {
     expect(editor.view.state.doc.toString()).toBe(DOC)
   })
 
+  it.each(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'])(
+    '%s on a focused summary moves the cursor into the construct and shows its source',
+    (key) => {
+      const { editor, parent } = mountFocused(DOC)
+      // Real DOM focus in happy-dom re-enters CodeMirror updates (a synchronous selectionchange), so it is stubbed.
+      const focus = vi.spyOn(editor.view, 'focus').mockImplementation(() => {})
+      const summary = parent.querySelector<HTMLElement>('.cm-lp-details summary')
+      if (!summary) throw new Error('no details widget')
+      press(summary, key)
+      expect(focus).toHaveBeenCalled()
+      expect(editor.view.state.selection.main.head).toBe(DOC.indexOf('<details>'))
+      expect(parent.querySelector('.cm-lp-details')).toBeNull()
+      expect(editor.view.state.doc.toString()).toBe(DOC)
+    },
+  )
+
+  it('opens a link in the summary on Mod-click through onOpenLink without toggling', () => {
+    const onOpenLink = vi.fn()
+    const doc = '<details>\n<summary>See <a href="../docs.md">docs</a></summary>\n\nbody\n\n</details>\n\nend'
+    const { editor, parent } = mountFocused(doc, { onOpenLink })
+    const link = parent.querySelector('.cm-lp-details summary a[href]')
+    const details = parent.querySelector('.cm-lp-details details')
+    if (!link || !details) throw new Error('no link in the summary')
+    const modClick = { bubbles: true, cancelable: true, button: 0, metaKey: true }
+    link.dispatchEvent(new MouseEvent('mousedown', modClick))
+    link.dispatchEvent(new MouseEvent('click', modClick))
+    expect(onOpenLink).toHaveBeenCalledWith('../docs.md')
+    expect(details.hasAttribute('open')).toBe(false)
+    expect(editor.view.state.selection.main.head).toBe(doc.length)
+  })
+
   it('resolves relative images, opens links on Mod-click through onOpenLink and keeps plain clicks from navigating', () => {
     const onOpenLink = vi.fn()
     const doc =
