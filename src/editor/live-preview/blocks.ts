@@ -10,6 +10,7 @@ import { editorFocused, selectionTouches } from './selection.ts'
 import {
   CheckboxWidget,
   CodeLanguageWidget,
+  DetailsWidget,
   HorizontalRuleWidget,
   ImageWidget,
   MathWidget,
@@ -19,10 +20,13 @@ import {
 
 const MATH_FENCES: Record<string, true> = { math: true, latex: true, katex: true, tex: true }
 
+/** An opening or closing `details` tag; group 1 is `/` for a closing one. */
+const DETAILS_TAG = /<(\/?)details(?=[\s/>]|$)/gi
+
 /**
- * Widgets that replace source: images, task checkboxes, horizontal rules, tables, math and mermaid.
- * Each one shows its source again while the selection touches it. Block widgets span whole lines, so
- * they must come from a state field rather than a view plugin.
+ * Widgets that replace source: images, task checkboxes, horizontal rules, tables, math, mermaid and top-level
+ * `<details>` constructs. Each one shows its source again while the selection touches it. Block widgets span
+ * whole lines, so they must come from a state field rather than a view plugin.
  */
 export const previewWidgets = StateField.define<DecorationSet>({
   create: (state) => buildPreviewWidgets(state),
@@ -47,19 +51,37 @@ export function buildPreviewWidgets(state: EditorState): DecorationSet {
   const host = state.facet(editorHost)
   const theme = state.facet(editorTheme)
 
-  /** Replaces the node's full lines, unless something other than indentation precedes it (a quote or list marker). */
-  const addBlock = (node: SyntaxNode, widget: WidgetType) => {
+  /**
+   * Replaces the full lines from `node` to `last` (default `node`), unless something other than indentation
+   * precedes it (a quote or list marker) or the selection touches them; returns whether it did.
+   */
+  const addBlock = (node: SyntaxNode, widget: WidgetType, last: SyntaxNode = node) => {
     const first = doc.lineAt(node.from)
-    if (doc.sliceString(first.from, node.from).trim() !== '') return
-    const to = doc.lineAt(node.to).to
-    if (selectionTouches(state, first.from, to)) return
+    if (doc.sliceString(first.from, node.from).trim() !== '') return false
+    const to = doc.lineAt(last.to).to
+    if (selectionTouches(state, first.from, to)) return false
     decorations.push(Decoration.replace({ widget, block: true }).range(first.from, to))
+    return true
   }
+  /** End of the last details construct found: blocks before it start no construct of their own. */
+  let detailsEnd = -1
+  /** End of the last details widget placed: nodes before it are under that widget. */
+  let widgetEnd = -1
 
   syntaxTree(state).iterate({
     enter(ref) {
       const node = ref.node
+      if (node.from < widgetEnd) return false
       switch (node.name) {
+        case 'HTMLBlock': {
+          if (node.parent?.name !== 'Document' || node.from < detailsEnd) return false
+          const last = detailsClose(state, node)
+          if (!last) return false
+          detailsEnd = last.to
+          const source = doc.sliceString(doc.lineAt(node.from).from, doc.lineAt(last.to).to)
+          if (addBlock(node, new DetailsWidget(source, host.resolveAssetUrl), last)) widgetEnd = last.to
+          return false
+        }
         case 'Image': {
           if (selectionTouches(state, node.from, node.to)) return false
           const image = parseImage(state, node)
@@ -128,6 +150,23 @@ export function buildPreviewWidgets(state: EditorState): DecorationSet {
   })
 
   return Decoration.set(decorations, true)
+}
+
+/**
+ * The block holding the `</details>` that closes the `<details>` opening `first` (a block whose text starts
+ * with it), counting the `details` tags of the HTML blocks from `first` on; `undefined` when none closes it.
+ */
+function detailsClose(state: EditorState, first: SyntaxNode): SyntaxNode | undefined {
+  if (!/^<details(?=[\s/>]|$)/i.test(state.sliceDoc(first.from, first.to).trimStart())) return undefined
+  let depth = 0
+  for (let node: SyntaxNode | null = first; node; node = node.nextSibling) {
+    if (node.name !== 'HTMLBlock') continue
+    for (const match of state.sliceDoc(node.from, node.to).matchAll(DETAILS_TAG)) {
+      depth += match[1] ? -1 : 1
+      if (depth === 0) return node
+    }
+  }
+  return undefined
 }
 
 interface ParsedImage {

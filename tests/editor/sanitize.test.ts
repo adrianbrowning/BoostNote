@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 
 import { sanitizeHtmlFragment } from '../../src/editor/render/sanitize.ts'
 import { sanitizeOptions } from '../../src/markdown/render.ts'
+import { CORPUS } from './sanitize-corpus.ts'
 
 /** The fragment serialized as HTML. */
 function serialize(fragment: DocumentFragment): string {
@@ -47,7 +48,10 @@ describe('sanitizeHtmlFragment tags', () => {
     expect(connected).toEqual([{ connected: false, tag: 'template' }])
   })
 
-  it('stops re-sanitizing iframe text after 8 nested levels and keeps the rest as text', () => {
+  // happy-dom parses iframe children as markup and decodes the entity-encoded levels, so this checks the 8-level cap
+  // only there: Chromium and sanitize-html read iframe content as raw text and give escaped text at every level for
+  // this input. `tests/e2e/live-preview-html.spec.ts` checks the cap in Chromium against sanitize-html.
+  it('stops re-sanitizing iframe text after 8 nested levels and keeps the rest as text (happy-dom parsing)', () => {
     const nest = (levels: number) => {
       let html = '<b>x</b>'
       for (let i = 0; i < levels; i++) {
@@ -211,78 +215,6 @@ describe('sanitizeHtmlFragment hooks', () => {
     expect(html).toBe('<img src="a.png">')
   })
 })
-
-/** Hostile inputs (tags, attributes, URL schemes, inputs) and GFM-shaped HTML as markdown-it emits it, run through both sanitizers. */
-const CORPUS = [
-  '<script>alert(1)</script>after',
-  '<style>p { color: red }</style>after',
-  '<iframe src="https://e.com"></iframe>after',
-  '<iframe src="https://e.com"><b>fallback</b> <script>alert(1)</script></iframe>',
-  '<template><b>t</b> text<script>x</script></template>',
-  '<svg><template><b>t</b></template></svg>',
-  '<math><template>t</template></math>',
-  '<object data="x.swf">fallback</object>',
-  '<embed src="x.swf">after',
-  '<form action="https://e.com"><b>in</b></form>',
-  '<svg><circle r="1"></circle>t</svg>',
-  '<svg><style>circle { fill: red }</style></svg>',
-  '<math><mi>x</mi></math>',
-  '<input type="text" value="x">',
-  '<input>after',
-  '<input type="checkbox" checked>',
-  '<input disabled type="checkbox">',
-  '<input type="checkbox">',
-  '<input type="checkbox" checked disabled>',
-  '<b onclick="alert(1)">x</b>',
-  '<img src="x.png" onerror="alert(1)">',
-  '<div style="color:red">x</div>',
-  '<table><tbody><tr><th style="text-align:center">h</th><td style="color:red">d</td></tr></tbody></table>',
-  '<table><tbody><tr><th style="text-align: center !important">h</th><td style="text-align:left; color:red">d</td></tr></tbody></table>',
-  '<table><tbody><tr><th style="text-align:/*x*/center">h</th><td style="text-align:center/*x*/">d</td></tr></tbody></table>',
-  '<table><tbody><tr><th style="text-align:cen/*x*/ter">h</th><td style="/*x*/text-align:right">d</td></tr></tbody></table>',
-  '<table><tbody><tr><th style="text-align:center;}">h</th><td style="text-align:center{}">d</td></tr></tbody></table>',
-  '<table><tbody><tr><th style="text-align:center/*">h</th><td style="text-align:center;x">d</td></tr></tbody></table>',
-  '<table><tbody><tr><th style="text-align:center;/*;color:red}*/">h</th></tr></tbody></table>',
-  '<a href="javascript:alert(1)">x</a>',
-  '<a href="jav&#x61;script:alert(1)">x</a>',
-  '<a href=" javascript:alert(1)">x</a>',
-  '<a href="&#x01;javascript:alert(1)">x</a>',
-  '<a href="vbscript:msgbox(1)">x</a>',
-  '<a href="data:text/html,x">x</a>',
-  '<a href="data:text/html,<script>alert(1)</script>">x</a>',
-  '<a href="java\tscript:alert(1)">x</a>',
-  '<a href="JavaScript:alert(1)">x</a>',
-  '<a href="\\\\evil.example">x</a>',
-  '<a href="java<!-- -->script:alert(1)">x</a>',
-  '<a href="java<!--script:alert(1)">x</a>',
-  '<a href="java<!<!---->--script:x-->script:alert(1)">x</a>',
-  '<a href="ja<!---->va<!-- a -->script:alert(1)">x</a>',
-  '<a href="https://e.com/x">x</a>',
-  '<a href="#fn1">x</a>',
-  '<img src="//evil.example/x.png">',
-  '<sup class="footnote-ref">1</sup>',
-  '<a href="//evil.example">x</a>',
-  '<img src="data:image/png;base64,AA">',
-  '<img src="javascript:alert(1)">',
-  '<details open><summary>S</summary>D</details>',
-  '<sup class="footnote-ref"><a href="#fn1" id="fnref1">[1]</a></sup>',
-  '<span class="evil">s</span>',
-  '<span class="evil language-js">s</span>',
-  '<blink>text</blink>',
-  '<textarea><b>t</b></textarea><select><option>o</option></select>after',
-  '<xmp><img src=x onerror=alert(1)></xmp>after',
-  '<a href="" title="">x</a><img src="a.png" alt="">',
-  '<h1 id="hello-world">Hello, World</h1>\n<h2 id="next">Next</h2>\n',
-  '<table>\n<thead>\n<tr>\n<th style="text-align:left">a</th>\n<th style="text-align:right">b</th>\n</tr>\n</thead>\n' +
-    '<tbody>\n<tr>\n<td style="text-align:left">1</td>\n<td style="text-align:right">2</td>\n</tr>\n</tbody>\n</table>\n',
-  '<ul class="contains-task-list">\n<li class="task-list-item"><input class="task-list-item-checkbox" checked="" ' +
-    'disabled="" type="checkbox"> done</li>\n</ul>\n',
-  '<ol start="3">\n<li>a\n<ul>\n<li>b</li>\n</ul>\n</li>\n</ol>\n',
-  '<p><a href="https://e.com" title="t">link</a> <a href="other.md#x">note</a> <a href="mailto:a@e.com">mail</a></p>\n',
-  '<p><img src="https://e.com/a.png" alt="a" title="t" width="10" height="20"> <img src="a.assets/b.png" alt="b"></p>\n',
-  '<pre class="code-block"><code class="language-js">const a = 1 &lt; 2\n</code></pre>\n',
-  '<p><del>gone</del> <ins>new</ins> <code>x</code> <em>e</em> <strong>s</strong></p>\n',
-]
 
 /** `html` as the browser parses and serializes it. */
 function normalize(html: string): string {

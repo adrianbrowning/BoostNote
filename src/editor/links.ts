@@ -19,7 +19,7 @@ export function linkAt(state: EditorState, pos: number): string | undefined {
   return undefined
 }
 
-/** Cmd-click (macOS) / Ctrl-click opens a link in the source or inside a rendered widget (tables). */
+/** Cmd-click (macOS) / Ctrl-click opens a link in the source or inside a rendered widget (tables, details). */
 export const openLinkOnModClick = EditorView.domEventHandlers({
   mousedown(event, view) {
     if (event.button !== 0 || !(event.metaKey || event.ctrlKey)) return false
@@ -36,7 +36,9 @@ export const openLinkOnModClick = EditorView.domEventHandlers({
   },
   click(event) {
     // Plain clicks on links inside widgets must not navigate the app window.
-    if (event.target instanceof Element && event.target.closest('.cm-lp-table a[href]')) event.preventDefault()
+    if (event.target instanceof Element && event.target.closest('.cm-lp-table a[href], .cm-lp-details a[href]')) {
+      event.preventDefault()
+    }
     return false
   },
 })

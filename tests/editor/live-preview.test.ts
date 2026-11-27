@@ -10,6 +10,7 @@ import { buildMarkerDecorations, livePreviewMarkers } from '../../src/editor/liv
 import { editorFocusTracking, setEditorFocused } from '../../src/editor/live-preview/selection.ts'
 import {
   CheckboxWidget,
+  DetailsWidget,
   ImageWidget,
   MathWidget,
   MermaidWidget,
@@ -203,6 +204,59 @@ describe('preview widgets', () => {
     const done = open.update(toggleTaskAt(open, 13) ?? {}).state
     expect(done.doc.toString()).toBe('- [x] open\n- [ ] done')
     expect(toggleTaskAt(state, 0)).toBeNull()
+  })
+})
+
+describe('details widgets', () => {
+  const DETAILS = '<details>\n<summary>More</summary>\n\nA paragraph with **bold**.\n\n</details>'
+
+  it('renders a top-level details construct as one block widget from the <details> line to the </details> line', () => {
+    const found = widgets(`Intro\n\n${DETAILS}\n\nafter‸`)
+    expect(found).toHaveLength(1)
+    expect(found[0]).toMatchObject({ block: true, text: DETAILS })
+    expect(found[0]?.widget).toBeInstanceOf(DetailsWidget)
+    expect(found[0]?.widget).toMatchObject({ source: DETAILS })
+  })
+
+  it('shows the source while the cursor is on any line of the construct or a selection overlaps it', () => {
+    const doc = `Intro\n\n${DETAILS}\n\nafter`
+    const start = doc.indexOf('<details>')
+    const lines = DETAILS.split('\n')
+    let lineStart = start
+    for (const line of lines) {
+      const lineEnd = lineStart + line.length
+      for (const pos of new Set([lineStart, lineEnd])) {
+        expect(widgets(`${doc.slice(0, pos)}‸${doc.slice(pos)}`), `cursor at ${pos} on line ${line}`).toEqual([])
+      }
+      lineStart = lineEnd + 1
+    }
+    expect(widgets(`In«tro\n\n<det»ails>${doc.slice(start + '<details>'.length)}`)).toEqual([])
+  })
+
+  it('keeps an unmatched <details>, one in a blockquote and one in a list item as source', () => {
+    expect(widgets('<details>\n<summary>More</summary>\n\nbody\n\nafter‸')).toEqual([])
+    expect(widgets('> <details>\n> <summary>More</summary>\n>\n> body\n>\n> </details>\n\nafter‸')).toEqual([])
+    expect(widgets('- <details>\n  <summary>More</summary>\n\n  body\n\n  </details>\n\nafter‸')).toEqual([])
+  })
+
+  it('renders a nested details construct as part of the outer widget only', () => {
+    const nested =
+      '<details>\n<summary>Outer</summary>\n\n<details>\n<summary>Inner</summary>\n\ninner body\n\n</details>\n\nouter body\n\n</details>'
+    const found = widgets(`${nested}\n\nafter‸`)
+    expect(found).toHaveLength(1)
+    expect(found[0]).toMatchObject({ block: true, text: nested })
+    expect(found[0]?.widget).toMatchObject({ source: nested })
+  })
+
+  it('renders the widget under the cursor while the editor is unfocused', () => {
+    const state = markdownState(`<details>\n<summary>Mo‸re</summary>\n\nbody\n\n</details>`, editorFocusTracking)
+    const found = decorationList(buildPreviewWidgets(state))
+    expect(found).toHaveLength(1)
+    expect(found[0]?.value.spec.widget).toBeInstanceOf(DetailsWidget)
+  })
+
+  it('keeps an HTML comment block as source', () => {
+    expect(widgets('<!-- note -->\n\nafter‸')).toEqual([])
   })
 })
 

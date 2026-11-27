@@ -2,8 +2,10 @@ import type { EditorState, TransactionSpec } from '@codemirror/state'
 import { type EditorView, WidgetType } from '@codemirror/view'
 
 import type { EditorTheme } from '../config.ts'
+import { renderMarkdownFragment } from '../render/fragment.ts'
 import { renderMath } from '../render/math.ts'
 import { cachedMermaid, type MermaidResult, mermaidNodes, renderMermaid } from '../render/mermaid.ts'
+import { setEditorFocused } from './selection.ts'
 
 /** `•` in place of a `-`/`*`/`+` bullet when the cursor is elsewhere. */
 export class BulletWidget extends WidgetType {
@@ -134,6 +136,70 @@ export class TableWidget extends WidgetType {
   }
   ignoreEvent(): boolean {
     return false
+  }
+}
+
+/** The `<summary>` of a `<details>` that holds `target`, if any. */
+function summaryAt(target: EventTarget | null): HTMLElement | null {
+  const summary = target instanceof Element ? target.closest('summary') : null
+  return summary instanceof HTMLElement && summary.parentElement?.localName === 'details' ? summary : null
+}
+
+function toggle(summary: HTMLElement): void {
+  const details = summary.parentElement as HTMLDetailsElement
+  details.open = !details.open
+}
+
+/**
+ * A top-level `<details>` construct rendered with `renderMarkdownFragment`. Toggling is view-only: a click on a
+ * summary, or Enter or Space on a focused one, opens or closes its disclosure in the widget DOM and never edits
+ * the document or moves the cursor. A click elsewhere in the widget puts the cursor at the construct's start,
+ * which shows its source. Events in a summary are the widget's own; others reach the editor (Mod-click on links).
+ */
+export class DetailsWidget extends WidgetType {
+  constructor(
+    readonly source: string,
+    readonly resolveAssetUrl: (relPath: string) => string,
+  ) {
+    super()
+  }
+  eq(other: DetailsWidget): boolean {
+    return other.source === this.source && other.resolveAssetUrl === this.resolveAssetUrl
+  }
+  toDOM(view: EditorView): HTMLElement {
+    const wrap = document.createElement('div')
+    wrap.className = 'cm-lp-details'
+    // A note id would otherwise become a `window` property of the app document (`window.boostnote`).
+    wrap.append(
+      renderMarkdownFragment(this.source, { resolveAssetUrl: this.resolveAssetUrl, idPrefix: 'user-content-' }),
+    )
+    // Toggled by these listeners, not natively: a click made from Enter or Space then cannot toggle twice.
+    for (const summary of wrap.querySelectorAll<HTMLElement>('details > summary')) {
+      summary.tabIndex = 0
+      summary.addEventListener('click', (event) => {
+        event.preventDefault()
+        toggle(summary)
+      })
+      summary.addEventListener('keydown', (event) => {
+        if (event.target !== summary || (event.key !== 'Enter' && event.key !== ' ')) return
+        event.preventDefault()
+        toggle(summary)
+      })
+    }
+    wrap.addEventListener('mousedown', (event) => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || summaryAt(event.target)) return
+      event.preventDefault()
+      view.dispatch({
+        selection: { anchor: view.posAtDOM(wrap) },
+        effects: setEditorFocused.of(true),
+        userEvent: 'select.pointer',
+      })
+      view.focus()
+    })
+    return wrap
+  }
+  ignoreEvent(event: Event): boolean {
+    return summaryAt(event.target) !== null
   }
 }
 

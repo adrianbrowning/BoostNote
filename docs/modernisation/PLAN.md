@@ -134,6 +134,22 @@ returns `{ view, setDoc(doc, { preserveSelection }), setReadOnly, setTheme, focu
   the selection is outside them. Blocks inside a quote or list item stay as source. While the view is
   unfocused (`live-preview/selection.ts` tracks focus in state via `EditorView.focusChangeEffect`) the
   selection counts as absent, so the whole note renders, including the construct under the cursor.
+- **HTML widget.** A top-level `<details>` construct (the sibling blocks from an HTML block that opens
+  `<details>` to the HTML block holding its matching `</details>`, nested `details` tags counted) becomes one
+  block widget (`DetailsWidget`) over its full lines; an unmatched `<details>`, one in a quote or list item,
+  and HTML comments stay as source. Its content is `renderMarkdownFragment` of the construct's source
+  (the export's markdown-it configuration, `src/shared/markdown-it.ts`; `remix.json` `allowPackages` lists
+  markdown-it and markdown-it-footnote, and the asset server serves their dependencies with them), with
+  relative images through `resolveAssetUrl` and `idPrefix: 'user-content-'`, so a note id cannot clobber a
+  `window` global. The HTML goes through
+  `sanitizeHtmlFragment` (`render/sanitize.ts`), an allow-list DOM walker over an inert `<template>` that
+  reads the same allow-list as the export's sanitize-html, plain data in `src/shared/html-policy.ts`
+  (`HTML_POLICY`); note content is never assigned to `innerHTML` of a connected element. A click on a
+  summary, or Enter or Space on a focused one (summaries take `tabIndex` 0), opens or closes the disclosure
+  in the widget DOM only: the document and the cursor do not change, and `open` in the source sets only the
+  initial state. A click elsewhere in the widget puts the cursor at the construct's start, which shows the
+  source. Mod-click on a link goes through `onOpenLink`; a plain click on a link does not navigate.
+  `tests/e2e/live-preview-html.spec.ts` runs the sanitizer parity corpus in Chromium against sanitize-html.
 - **Syntax.** GFM via `@lezer/markdown` plus a small math extension (`syntax/math.ts`); `$5 and $6`
   stays text. Fenced code highlights with `@codemirror/language-data`, loaded on first use.
 - **Mermaid** is imported on first diagram (`render/mermaid.ts`), `securityLevel: 'strict'`, theme

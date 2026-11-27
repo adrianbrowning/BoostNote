@@ -474,6 +474,101 @@ describe('createLivePreviewEditor', () => {
   })
 })
 
+describe('details widget', () => {
+  const DETAILS = '<details>\n<summary>More</summary>\n\nA paragraph with **bold**.\n\n</details>'
+  const DOC = `Intro\n\n${DETAILS}\n\nend`
+
+  /** Mounts `doc` in a focused editor with the cursor at its end, outside any construct. */
+  function mountFocused(doc: string, overrides: Parameters<typeof mount>[1] = {}) {
+    const mounted = mount(doc, overrides)
+    mounted.editor.view.dispatch({ selection: { anchor: doc.length }, effects: setEditorFocused.of(true) })
+    return mounted
+  }
+
+  const press = (target: Element, key: string) =>
+    target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+
+  it('renders a closed disclosure with the rendered Markdown, open when the source has open', () => {
+    const { editor, parent } = mount(DOC)
+    const details = parent.querySelector('.cm-lp-details details')
+    expect(details?.querySelector('summary')?.textContent).toBe('More')
+    expect(details?.querySelector('strong')?.textContent).toBe('bold')
+    expect(details?.hasAttribute('open')).toBe(false)
+    editor.setDoc(DOC.replace('<details>', '<details open>'))
+    expect(parent.querySelector('.cm-lp-details details')?.hasAttribute('open')).toBe(true)
+  })
+
+  it('toggles on a summary click without changing the document or moving the cursor', () => {
+    const { editor, parent, onChange } = mountFocused(DOC)
+    const summary = parent.querySelector<HTMLElement>('.cm-lp-details summary')
+    const details = summary?.parentElement
+    if (!summary || !details) throw new Error('no details widget')
+    for (const open of [true, false]) {
+      summary.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+      summary.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+      expect(details.hasAttribute('open')).toBe(open)
+    }
+    expect(editor.view.state.doc.toString()).toBe(DOC)
+    expect(editor.view.state.selection.main.head).toBe(DOC.length)
+    expect(parent.querySelector('.cm-lp-details')).not.toBeNull()
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('moves the cursor into the construct on a click outside the summary; an edit undoes to the original', () => {
+    const { editor, parent } = mountFocused(DOC)
+    // Real DOM focus in happy-dom re-enters CodeMirror updates (a synchronous selectionchange), so it is stubbed.
+    const focus = vi.spyOn(editor.view, 'focus').mockImplementation(() => {})
+    const body = parent.querySelector('.cm-lp-details strong')
+    body?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }))
+    expect(focus).toHaveBeenCalled()
+    expect(editor.view.state.selection.main.head).toBe(DOC.indexOf('<details>'))
+    expect(parent.querySelector('.cm-lp-details')).toBeNull()
+    const lines = [...parent.querySelectorAll('.cm-line')].map((line) => line.textContent)
+    expect(lines).toEqual(expect.arrayContaining(['<details>', '<summary>More</summary>', '</details>']))
+    editor.view.dispatch(editor.view.state.update(editor.view.state.replaceSelection('x'), { userEvent: 'input.type' }))
+    expect(editor.view.state.doc.toString()).not.toBe(DOC)
+    undo(editor.view)
+    expect(editor.view.state.doc.toString()).toBe(DOC)
+  })
+
+  it('makes the summary focusable; Enter and Space on it toggle without changing the document', () => {
+    const { editor, parent } = mountFocused(DOC)
+    const summary = parent.querySelector<HTMLElement>('.cm-lp-details summary')
+    const details = summary?.parentElement
+    if (!summary || !details) throw new Error('no details widget')
+    expect(summary.tabIndex).toBe(0)
+    summary.focus()
+    expect(document.activeElement).toBe(summary)
+    press(summary, 'Enter')
+    expect(details.hasAttribute('open')).toBe(true)
+    press(summary, ' ')
+    expect(details.hasAttribute('open')).toBe(false)
+    expect(editor.view.state.doc.toString()).toBe(DOC)
+  })
+
+  it('resolves relative images, opens links on Mod-click through onOpenLink and keeps plain clicks from navigating', () => {
+    const onOpenLink = vi.fn()
+    const doc =
+      '<details>\n<summary>More</summary>\n\n![cat](./note.assets/cat.png) [other](../other.md)\n\n</details>\n\nend'
+    const { editor, parent } = mountFocused(doc, { onOpenLink })
+    expect(parent.querySelector('.cm-lp-details img')?.getAttribute('src')).toBe('asset:./note.assets/cat.png')
+    const link = parent.querySelector('.cm-lp-details a[href]')
+    if (!link) throw new Error('no link in the widget')
+    link.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, metaKey: true }))
+    expect(onOpenLink).toHaveBeenCalledWith('../other.md')
+    expect(editor.view.state.selection.main.head).toBe(doc.length)
+    const click = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })
+    link.dispatchEvent(click)
+    expect(click.defaultPrevented).toBe(true)
+  })
+
+  it('prefixes ids inside the widget with user-content-', () => {
+    const { parent } = mount('<details>\n<summary>More</summary>\n\n<a id="boostnote">x</a>\n\n</details>\n\nend')
+    expect(parent.querySelector('.cm-lp-details a')?.id).toBe('user-content-boostnote')
+    expect(document.getElementById('boostnote')).toBeNull()
+  })
+})
+
 describe('nested list continuation', () => {
   it('moves an empty nested item out one level', () => {
     const next = runCommand(markdownState('- a\n  - ‸'), continueMarkup)
