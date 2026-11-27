@@ -240,7 +240,9 @@ export interface DetailsConstruct {
  *   construct starting there alone.
  * - **Details tags.** A `<details>` or `</details>` is a start or end tag named `details` in any case, read as
  *   the browser's tokenizer reads tags, never inside comments, bogus comments, attribute values or raw text
- *   (see `scanDetailsTags` for those, and `RAW_TEXT`, script and plaintext for the raw-text elements).
+ *   (see `scanDetailsTags`). The raw-text elements are style, textarea, title, xmp, iframe, noembed, noframes
+ *   and noscript (`RAW_TEXT`, up to an end tag of the same name), script (with its escaped states, up to
+ *   `</script`) and plaintext (to the end).
  * - **Scopes.** A heading, blockquote or list item (`DETAILS_SCOPES` `element`) ends every `details` opened in
  *   it at its end. A table (`table`) is a wall: details tags in it are ignored.
  * - **Closers.** A `</details>` closes the innermost open `details`, in its scope or outside it, and ends the
@@ -255,7 +257,8 @@ export interface DetailsConstruct {
  */
 export function detailsConstructs(state: EditorState): DetailsConstruct[] {
   const { html, blocks, scopes } = standInHtml(state)
-  const found: DetailsConstruct[] = []
+  /** Every construct opener in document order, so the constructs come out in order with no sort. */
+  const openers: Pending[] = []
   /**
    * The open elements at the scan position, innermost last: scopes and `details`. `end` is where one ends in
    * `html`: a scope's end, for a `details` in a scope that scope's end, and for a top-level `details` never.
@@ -267,9 +270,9 @@ export function detailsConstructs(state: EditorState): DetailsConstruct[] {
   let depth = 0
   /**
    * Constructs whose tags are still open: their first line start, the depth before their opener and, once a
-   * block closed them and opened more, the line end of the last such block.
+   * block closed them and opened more, the line end of the last such block; `to` once a block closed them all.
    */
-  type Pending = { from: number; base: number; fallback?: number }
+  type Pending = { from: number; base: number; fallback?: number; to?: number }
   const pending: Pending[] = []
   /** Entries the current block closed, most recently closed last. */
   const closed: Pending[] = []
@@ -280,7 +283,7 @@ export function detailsConstructs(state: EditorState): DetailsConstruct[] {
     // Openers come before any closer in a block, so the closed entries go back on top in their old order.
     for (let entry = closed.pop(); entry; entry = closed.pop()) {
       if (depth <= entry.base) {
-        found.push({ from: entry.from, to: end })
+        entry.to = end
       } else {
         entry.fallback = end
         pending.push(entry)
@@ -334,20 +337,21 @@ export function detailsConstructs(state: EditorState): DetailsConstruct[] {
         const scopeEnd = top?.end ?? Number.POSITIVE_INFINITY
         stack.push({ end: scopeEnd, table: false, closes: stack.length })
         if (scopeEnd !== Number.POSITIVE_INFINITY) return
-        if (opener) pending.push({ from: opener.from, base: depth })
+        if (opener) {
+          const entry = { from: opener.from, base: depth }
+          pending.push(entry)
+          openers.push(entry)
+        }
         depth++
       }
     },
   )
   reach(html.length)
   settle(blocks[current]?.to ?? 0)
-  for (const entry of pending) {
-    if (entry.fallback !== undefined) found.push({ from: entry.from, to: entry.fallback })
-  }
-  found.sort((a, b) => a.from - b.from)
   const outermost: DetailsConstruct[] = []
-  for (const construct of found) {
-    if (construct.from >= (outermost[outermost.length - 1]?.to ?? -1)) outermost.push(construct)
+  for (const { from, to, fallback } of openers) {
+    const end = to ?? fallback
+    if (end !== undefined && from >= (outermost[outermost.length - 1]?.to ?? -1)) outermost.push({ from, to: end })
   }
   return outermost
 }
