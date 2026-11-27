@@ -47,7 +47,7 @@ describe('sanitizeHtmlFragment tags', () => {
     expect(connected).toEqual([false])
   })
 
-  it('stops re-sanitizing iframe text after 8 nested levels, as sanitize-html does', () => {
+  it('stops re-sanitizing iframe text after 8 nested levels and keeps the rest as text', () => {
     const nest = (levels: number) => {
       let html = '<b>x</b>'
       for (let i = 0; i < levels; i++) {
