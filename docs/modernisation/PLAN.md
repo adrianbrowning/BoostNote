@@ -139,7 +139,9 @@ returns `{ view, setDoc(doc, { preserveSelection }), setReadOnly, setTheme, focu
   block widget (`DetailsWidget`) over its full lines; an unmatched `<details>`, one in a quote or list item,
   and HTML comments stay as source. Its content is `renderMarkdownFragment` of the construct's source
   (the export's markdown-it configuration, `src/shared/markdown-it.ts`; `remix.json` `allowPackages` lists
-  markdown-it and markdown-it-footnote, and the asset server serves their dependencies with them), with
+  markdown-it, markdown-it-footnote and the runtime packages the browser loads for them, `entities`,
+  `linkify-it`, `mdurl`, `punycode.js` and `uc.micro`, which are direct dependencies so the asset server
+  resolves them), with
   relative images through `resolveAssetUrl` and `idPrefix: 'user-content-'`, so a note id cannot clobber a
   `window` global. The HTML goes through
   `sanitizeHtmlFragment` (`render/sanitize.ts`), an allow-list DOM walker over an inert `<template>` that
