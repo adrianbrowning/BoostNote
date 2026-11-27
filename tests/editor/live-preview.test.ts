@@ -258,6 +258,34 @@ describe('details widgets', () => {
   it('keeps an HTML comment block as source', () => {
     expect(widgets('<!-- note -->\n\nafter‸')).toEqual([])
   })
+
+  it('builds widgets for thousands of unmatched <details> blocks in linear time', () => {
+    // markdownState parses the whole doc; an empty transaction moves that tree into the state's field.
+    const state = markdownState(`${'<details>\n\n'.repeat(4000)}${DETAILS}\n\nafter`).update({}).state
+    const start = performance.now()
+    const found = decorationList(buildPreviewWidgets(state)).map((range) => state.sliceDoc(range.from, range.to))
+    expect(performance.now() - start).toBeLessThan(1000)
+    expect(found).toEqual([DETAILS])
+  })
+
+  it('renders back-to-back sections sharing an HTML block as one widget covering both', () => {
+    const both =
+      '<details>\n<summary>A</summary>\n\na body\n\n</details>\n<details>\n<summary>B</summary>\n\nb body\n\n</details>'
+    const found = widgets(`${both}\n\nafter‸`)
+    expect(found).toHaveLength(1)
+    expect(found[0]).toMatchObject({ block: true, text: both })
+  })
+
+  it('closes a construct on an inline </details> at the end of a paragraph', () => {
+    const inline = '<details>\n<summary>More</summary>\n\nbody</details>'
+    expect(widgets(`${inline}\n\nafter‸`).map((item) => item.text)).toEqual([inline])
+  })
+
+  it('builds no inner widget and hides no marker in a construct the cursor touches', () => {
+    const doc = '<details>‸\n<summary>More</summary>\n\n![a](a.png) **bold**\n\n## Head\n\n</details>'
+    expect(widgets(doc)).toEqual([])
+    expect(hidden(doc)).toEqual([])
+  })
 })
 
 describe('unfocused editor', () => {

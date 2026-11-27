@@ -135,9 +135,13 @@ returns `{ view, setDoc(doc, { preserveSelection }), setReadOnly, setTheme, focu
   unfocused (`live-preview/selection.ts` tracks focus in state via `EditorView.focusChangeEffect`) the
   selection counts as absent, so the whole note renders, including the construct under the cursor.
 - **HTML widget.** A top-level `<details>` construct (the sibling blocks from an HTML block that opens
-  `<details>` to the HTML block holding its matching `</details>`, nested `details` tags counted) becomes one
-  block widget (`DetailsWidget`) over its full lines; an unmatched `<details>`, one in a quote or list item,
-  and HTML comments stay as source. Its content is `renderMarkdownFragment` of the construct's source
+  `<details>` to the first block end where every `details` tag opened since then is closed, nesting counted,
+  in HTML blocks and inline HTML of paragraphs; `detailsConstructs` finds them in one linear pass, and
+  sections written back to back in one HTML block form one construct) becomes one block widget
+  (`DetailsWidget`) over its full lines; an unmatched `<details>`, one in a quote or list item, and HTML
+  comments stay as source. While the selection touches a construct, all its lines show as exact source: no
+  inner widget is built and no marker is hidden there. Its content is `renderMarkdownFragment` of the
+  construct's source
   (the export's markdown-it configuration, `src/shared/markdown-it.ts`; `remix.json` `allowPackages` lists
   markdown-it, markdown-it-footnote and the runtime packages the browser loads for them, `entities`,
   `linkify-it`, `mdurl`, `punycode.js` and `uc.micro`, which are direct dependencies so the asset server

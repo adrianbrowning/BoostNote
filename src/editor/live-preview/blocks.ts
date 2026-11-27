@@ -52,36 +52,45 @@ export function buildPreviewWidgets(state: EditorState): DecorationSet {
   const theme = state.facet(editorTheme)
 
   /**
-   * Replaces the full lines from `node` to `last` (default `node`), unless something other than indentation
-   * precedes it (a quote or list marker) or the selection touches them; returns whether it did.
+   * Replaces the full lines of `node`, unless something other than indentation precedes it (a quote or list
+   * marker) or the selection touches them; returns whether it did.
    */
-  const addBlock = (node: SyntaxNode, widget: WidgetType, last: SyntaxNode = node) => {
+  const addBlock = (node: SyntaxNode, widget: WidgetType) => {
     const first = doc.lineAt(node.from)
     if (doc.sliceString(first.from, node.from).trim() !== '') return false
-    const to = doc.lineAt(last.to).to
+    const to = doc.lineAt(node.to).to
     if (selectionTouches(state, first.from, to)) return false
     decorations.push(Decoration.replace({ widget, block: true }).range(first.from, to))
     return true
   }
-  /** End of the last details construct found: blocks before it start no construct of their own. */
-  let detailsEnd = -1
-  /** End of the last details widget placed: nodes before it are under that widget. */
+  const constructs = detailsConstructs(state)
+  /** Index of the first construct that does not end before the current node. */
+  let next = 0
+  /** End of the last details construct entered: nodes before it are under its widget or its revealed source. */
   let widgetEnd = -1
 
   syntaxTree(state).iterate({
     enter(ref) {
       const node = ref.node
       if (node.from < widgetEnd) return false
-      switch (node.name) {
-        case 'HTMLBlock': {
-          if (node.parent?.name !== 'Document' || node.from < detailsEnd) return false
-          const last = detailsClose(state, node)
-          if (!last) return false
-          detailsEnd = last.to
-          const source = doc.sliceString(doc.lineAt(node.from).from, doc.lineAt(last.to).to)
-          if (addBlock(node, new DetailsWidget(source, host.resolveAssetUrl), last)) widgetEnd = last.to
-          return false
+      while ((constructs[next]?.to ?? Infinity) < node.from) next++
+      const construct = constructs[next]
+      if (construct && node.name !== 'Document' && node.from >= construct.from) {
+        widgetEnd = construct.to
+        if (!selectionTouches(state, construct.from, construct.to)) {
+          const source = doc.sliceString(construct.from, construct.to)
+          decorations.push(
+            Decoration.replace({ widget: new DetailsWidget(source, host.resolveAssetUrl), block: true }).range(
+              construct.from,
+              construct.to,
+            ),
+          )
         }
+        return false
+      }
+      switch (node.name) {
+        case 'HTMLBlock':
+          return false
         case 'Image': {
           if (selectionTouches(state, node.from, node.to)) return false
           const image = parseImage(state, node)
@@ -152,21 +161,56 @@ export function buildPreviewWidgets(state: EditorState): DecorationSet {
   return Decoration.set(decorations, true)
 }
 
+/** A top-level details construct: its full lines, from the `<details>` line start to the `</details>` line end. */
+export interface DetailsConstruct {
+  from: number
+  to: number
+}
+
 /**
- * The block holding the `</details>` that closes the `<details>` opening `first` (a block whose text starts
- * with it), counting the `details` tags of the HTML blocks from `first` on; `undefined` when none closes it.
+ * The top-level details constructs in document order, found in one pass over the Document's children. A
+ * construct starts at an HTML block whose text starts with `<details>` and ends at the first block end where
+ * every `details` tag opened since then is closed (nesting counted), so sections written back to back in one
+ * HTML block form one construct. Tags count in HTML blocks and as inline HTML tags of paragraphs, never in
+ * code; an unmatched `<details>` starts no construct, and constructs nested in another are left out.
  */
-function detailsClose(state: EditorState, first: SyntaxNode): SyntaxNode | undefined {
-  if (!/^<details(?=[\s/>]|$)/i.test(state.sliceDoc(first.from, first.to).trimStart())) return undefined
+export function detailsConstructs(state: EditorState): DetailsConstruct[] {
+  const doc = state.doc
+  const found: DetailsConstruct[] = []
+  /** Number of open `details` tags. */
   let depth = 0
-  for (let node: SyntaxNode | null = first; node; node = node.nextSibling) {
-    if (node.name !== 'HTMLBlock') continue
-    for (const match of state.sliceDoc(node.from, node.to).matchAll(DETAILS_TAG)) {
-      depth += match[1] ? -1 : 1
-      if (depth === 0) return node
+  /** Constructs not yet closed: their first line start and the depth before their opener. */
+  const pending: { from: number; base: number }[] = []
+  const count = (text: string, blockFrom: number | undefined) => {
+    let leading = blockFrom !== undefined && /^<details(?=[\s/>]|$)/i.test(text.trimStart())
+    for (const match of text.matchAll(DETAILS_TAG)) {
+      if (match[1]) {
+        depth = Math.max(0, depth - 1)
+      } else {
+        if (leading && blockFrom !== undefined) pending.push({ from: doc.lineAt(blockFrom).from, base: depth })
+        depth++
+      }
+      leading = false
     }
   }
-  return undefined
+  for (let node = syntaxTree(state).topNode.firstChild; node; node = node.nextSibling) {
+    if (node.name === 'HTMLBlock') count(state.sliceDoc(node.from, node.to), node.from)
+    else if (node.name === 'Paragraph') {
+      for (const tag of node.getChildren('HTMLTag')) count(state.sliceDoc(tag.from, tag.to), undefined)
+    } else continue
+    let open = pending[pending.length - 1]
+    while (open && depth <= open.base) {
+      pending.pop()
+      found.push({ from: open.from, to: doc.lineAt(node.to).to })
+      open = pending[pending.length - 1]
+    }
+  }
+  found.sort((a, b) => a.from - b.from)
+  const outermost: DetailsConstruct[] = []
+  for (const construct of found) {
+    if (construct.from >= (outermost[outermost.length - 1]?.to ?? -1)) outermost.push(construct)
+  }
+  return outermost
 }
 
 interface ParsedImage {
