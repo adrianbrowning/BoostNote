@@ -316,6 +316,93 @@ describe('details widgets', () => {
     const inline = '<details>\n<summary>A</summary>\n\nbody</details> <details>'
     expect(widgets(`${inline}\n\nb‸`).map((item) => item.text)).toEqual([inline])
   })
+
+  const texts = (doc: string) => widgets(doc).map((item) => item.text)
+  const sec = (name: string) => `<details>\n<summary>${name}</summary>\n\n${name} body\n\n</details>`
+  /** Wraps `inner` in a details section with a body and a closer, so a swallowed closer leaves one widget over all. */
+  const around = (inner: string) => `<details>\n<summary>S</summary>\n${inner}\n\nbody\n\n</details>`
+
+  it('ends a run of closed back-to-back sections at the last block that closes them all when the next is never closed', () => {
+    const run = `${sec('A')}\n${sec('B')}\n${sec('C')}\n<details>\n<summary>D</summary>`
+    expect(texts(`${run}\n\nd‸`)).toEqual([run])
+  })
+
+  it('carries an open comment, raw-text element, attribute value or tag from one HTML block into the next', () => {
+    for (const doc of [
+      around('<!--\n\n</details> -->'),
+      around('<script>\n\n</details></script>'),
+      around('<style>\n\n</details></style>'),
+      around('<textarea>\n\n</details></textarea>'),
+      '<details>\n<summary title="a\n\n</details>">S</summary>\n\nbody\n\n</details>',
+      around('<b\n\n</details>'),
+    ]) {
+      expect(texts(`${doc}\n\nafter‸`), doc).toEqual([doc])
+    }
+  })
+
+  it('ends a tag left open by an HTML block at the markup of a following Markdown block, not at a link reference', () => {
+    const paragraph = '<details>\n<summary>S</summary>\n<b\n\ntext\n\n</details>'
+    expect(texts(`${paragraph}\n\nafter‸`)).toEqual([paragraph])
+    const reference = around('<b\n\n[x]: /url\n\n</details>')
+    expect(texts(`${reference}\n\nafter‸`)).toEqual([reference])
+  })
+
+  it('closes a comment opened in an earlier block at a comment block or an inline comment', () => {
+    for (const doc of [
+      '<details>\n<summary>S</summary>\n<!--\n\n<!-- x -->\n\n</details>',
+      '<details>\n<summary>S</summary>\n<!--\n\ntext <!-- x --> more\n\n</details>',
+    ]) {
+      expect(texts(`${doc}\n\nafter‸`), doc).toEqual([doc])
+    }
+  })
+
+  it('reads xmp, iframe, noembed, noframes, title and noscript content as raw text and plaintext to the end', () => {
+    for (const name of ['xmp', 'iframe', 'noembed', 'noframes', 'title', 'noscript', 'TITLE']) {
+      const doc = around(`<${name}></details></${name}>`)
+      expect(texts(`${doc}\n\nafter‸`), doc).toEqual([doc])
+    }
+    expect(texts(`${around('<plaintext></plaintext></details>')}\n\nafter‸`)).toEqual([])
+  })
+
+  it('ends raw text only at an end tag of the same name, attributes and a slash allowed', () => {
+    for (const closer of ['</textarea foo="x">', '</textarea/>', '</TEXTAREA\n>']) {
+      const doc = `<details>\n<summary>S</summary>\n<textarea>x${closer}</details>`
+      expect(texts(`${doc}\n\nafter‸`), doc).toEqual([doc])
+    }
+    const longer = around('<textarea></textareax></details></textarea>')
+    expect(texts(`${longer}\n\nafter‸`)).toEqual([longer])
+  })
+
+  it('keeps a </details> inside a double-escaped script as script text', () => {
+    const doc = around('<script><!--<script></script></details></script>')
+    expect(texts(`${doc}\n\nafter‸`)).toEqual([doc])
+    const escaped = '<details>\n<summary>S</summary>\n<script><!--</script></details>'
+    expect(texts(`${escaped}\n\nafter‸`)).toEqual([escaped])
+  })
+
+  it('reads <!-->, <!---> and --!> as comment ends and bogus comments up to the first >', () => {
+    for (const line of ['<!--> </details>', '<!---> </details>', '<!-- x --!> </details>', '<!-- x ---> </details>']) {
+      const doc = `<details>\n<summary>S</summary>\n${line}`
+      expect(texts(`${doc}\n\nafter‸`), doc).toEqual([doc])
+    }
+    for (const bogus of ['<?php </details> ?>', '<![CDATA[ </details> ]]>', '<!X </details>', '</ x </details>']) {
+      const doc = around(bogus)
+      expect(texts(`${doc}\n\nafter‸`), doc).toEqual([doc])
+    }
+  })
+
+  it('reads tag names and attribute quotes as the browser does', () => {
+    for (const doc of [around('</details.x>'), around('<b x"y </details>')]) {
+      expect(texts(`${doc}\n\nafter‸`), doc).toEqual([doc])
+    }
+    const unquoted = '<details>\n<summary>S</summary>\n<b title=x"y></b></details>\n<i title="z"></i>'
+    expect(texts(`${unquoted}\n\nafter‸`)).toEqual([unquoted])
+  })
+
+  it('counts details tags inside inline markup of a paragraph', () => {
+    const doc = '<details>\n<summary>S</summary>\n\n**body</details>**'
+    expect(texts(`${doc}\n\nafter‸`)).toEqual([doc])
+  })
 })
 
 describe('unfocused editor', () => {

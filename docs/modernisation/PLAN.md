@@ -135,14 +135,18 @@ returns `{ view, setDoc(doc, { preserveSelection }), setReadOnly, setTheme, focu
   unfocused (`live-preview/selection.ts` tracks focus in state via `EditorView.focusChangeEffect`) the
   selection counts as absent, so the whole note renders, including the construct under the cursor.
 - **HTML widget.** A top-level `<details>` construct (the sibling blocks from an HTML block that opens
-  `<details>` to the first block end where every `details` tag opened since then is closed, nesting counted,
-  in HTML blocks and inline HTML of paragraphs but not in comments, quoted attribute values or script, style
-  and textarea content; `detailsConstructs` finds them in one linear pass, sections written back to back in
-  one HTML block form one construct, and when no block end closes them all, a section whose matching
-  `</details>` was found ends at the block holding it) becomes one block widget
-  (`DetailsWidget`) over its full lines; an unmatched `<details>`, one in a quote or list item, and HTML
-  comments stay as source. While the selection touches a construct, all its lines show as exact source: no
-  inner widget is built and no marker is hidden there. Its content is `renderMarkdownFragment` of the
+  `<details>` to the first block end where every `details` tag opened since then is closed, nesting counted)
+  becomes one block widget. Tags count as the browser reads the rendered fragment: `detailsConstructs` scans
+  HTML blocks, comment and processing-instruction blocks and the inline HTML of paragraphs as one text in one
+  linear pass, so a comment, raw-text element, attribute value or tag left open in one block runs on into the
+  next, and it skips comments (`<!-->` included), bogus comments (`<?…>`, `<!…>`, `<![CDATA[…>`), attribute
+  values and the content of script, style, textarea, title, xmp, iframe, noembed, noframes, noscript and
+  plaintext. Sections written back to back in one HTML block form one construct, and when no block end closes
+  them all, a construct whose matching `</details>` was found ends at the last block where all its sections
+  were closed. The widget (`DetailsWidget`) covers the construct's full lines; an unmatched `<details>`, one
+  in a quote or list item, and HTML comments stay as source. While the selection touches a construct, all its
+  lines show as exact source: no inner widget is built and no marker is hidden there. Its content is
+  `renderMarkdownFragment` of the
   construct's source
   (the export's markdown-it configuration, `src/shared/markdown-it.ts`; `remix.json` `allowPackages` lists
   markdown-it, markdown-it-footnote and the runtime packages the browser loads for them, `entities`,

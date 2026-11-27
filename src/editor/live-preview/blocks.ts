@@ -21,12 +21,23 @@ import {
 const MATH_FENCES: Record<string, true> = { math: true, latex: true, katex: true, tex: true }
 
 /**
- * One HTML token: a comment (an unclosed one runs to the end), a script, style or textarea element with its
- * quoted attribute values and raw-text content, or a tag with its quoted attribute values. Group 2 is `/` for
- * a closing tag and group 3 the tag name; comments and raw-text elements leave both unset.
+ * Elements whose content the browser reads as text up to an end tag of the same name: raw text, RCDATA and,
+ * as the scripting flag is on in Electron, noscript. Script and plaintext have their own rules.
  */
-const HTML_TOKEN =
-  /<!--[\s\S]*?(?:-->|$)|<(script|style|textarea)(?=[\s/>]|$)(?:[^"'>]|"[^"]*"|'[^']*')*>?[\s\S]*?(?:<\/\1\s*>|$)|<(\/?)([a-z][a-z0-9-]*)(?:[^"'>]|"[^"]*"|'[^']*')*>?/gi
+const RAW_TEXT: Record<string, true> = {
+  style: true,
+  textarea: true,
+  title: true,
+  xmp: true,
+  iframe: true,
+  noembed: true,
+  noframes: true,
+  noscript: true,
+}
+
+/** Block and inline nodes that markdown-it writes into its HTML as their source text. */
+const HTML_BLOCK_NODES: Record<string, true> = { HTMLBlock: true, CommentBlock: true, ProcessingInstructionBlock: true }
+const INLINE_HTML_NODES: Record<string, true> = { HTMLTag: true, Comment: true, ProcessingInstruction: true }
 
 /**
  * Widgets that replace source: images, task checkboxes, horizontal rules, tables, math, mermaid and top-level
@@ -173,67 +184,108 @@ export interface DetailsConstruct {
 }
 
 /**
- * The top-level details constructs in document order, found in one pass over the Document's children. A
- * construct starts at an HTML block whose text starts with `<details>` and ends at the first block end where
+ * The top-level details constructs in document order, found in one linear pass over the Document's children.
+ * A construct starts at an HTML block whose text starts with `<details>` and ends at the first block end where
  * every `details` tag opened since then is closed (nesting counted), so sections written back to back in one
  * HTML block form one construct. When no block end closes them all, a construct whose matching `</details>`
- * was found ends at the block holding it, so a section stays matched when that block opens another section
- * that is never closed. Tags count in HTML blocks and as inline HTML tags of paragraphs, never in code,
- * comments, quoted attribute values or script, style and textarea content; an unmatched `<details>` starts
- * no construct, and constructs nested in another are left out.
+ * was found ends at the last block where all its sections were closed, so the sections before one that is
+ * never closed stay matched. Tags count as the browser reads the fragment markdown-it renders: the HTML
+ * blocks, comment and processing-instruction blocks and the inline HTML of paragraphs (in emphasis and links
+ * too) are scanned as one text in document order, so a comment, raw-text element, attribute value or tag
+ * left open in one block runs on into the next, and the start tag of any other Markdown block ends an open
+ * tag. Tags never count in code, comments, bogus comments, attribute values or raw-text content (see
+ * `scanDetailsTags`); an unmatched `<details>` starts no construct, and constructs nested in another are left
+ * out.
  */
 export function detailsConstructs(state: EditorState): DetailsConstruct[] {
   const doc = state.doc
+  /** The scanned text: each top-level block's HTML, one line break apart, as markdown-it writes it. */
+  let html = ''
+  /**
+   * The top-level blocks in document order: where each one's part of `html` starts, whether it is an HTML
+   * block (whose text starts at that offset, so a `<details>` there opens a construct), its first line start
+   * and its last line end.
+   */
+  const blocks: { start: number; htmlBlock: boolean; from: number; to: number }[] = []
+  const addInlineHtml = (node: SyntaxNode) => {
+    for (let child = node.firstChild; child; child = child.nextSibling) {
+      if (INLINE_HTML_NODES[child.name]) html += ` ${state.sliceDoc(child.from, child.to)}`
+      else addInlineHtml(child)
+    }
+  }
+  for (let node = syntaxTree(state).topNode.firstChild; node; node = node.nextSibling) {
+    // A link reference definition renders nothing.
+    if (node.name === 'LinkReference') continue
+    if (html !== '') html += '\n'
+    const start = html.length
+    if (HTML_BLOCK_NODES[node.name]) html += state.sliceDoc(node.from, node.to)
+    else {
+      // markdown-it writes every other block inside a start tag, which ends a tag an HTML block left open.
+      html += '<p>'
+      if (node.name === 'Paragraph') addInlineHtml(node)
+    }
+    blocks.push({
+      start,
+      htmlBlock: node.name === 'HTMLBlock',
+      from: doc.lineAt(node.from).from,
+      to: doc.lineAt(node.to).to,
+    })
+  }
+
   const found: DetailsConstruct[] = []
   /** Number of open `details` tags. */
   let depth = 0
   /**
    * Constructs whose tags are still open: their first line start, the depth before their opener and, once a
-   * block closed them and opened more, that block's line end.
+   * block closed them and opened more, the line end of the last such block.
    */
   type Pending = { from: number; base: number; fallback?: number }
   const pending: Pending[] = []
   /** Entries the current block closed, most recently closed last. */
   const closed: Pending[] = []
-  const count = (text: string, blockFrom: number | undefined) => {
-    let leading = blockFrom !== undefined && /^<details(?=[\s/>]|$)/i.test(text.trimStart())
-    for (const match of text.matchAll(HTML_TOKEN)) {
-      if (match[3]?.toLowerCase() !== 'details') {
-        leading = false
-        continue
-      }
-      if (match[2]) {
-        depth = Math.max(0, depth - 1)
-        let open = pending[pending.length - 1]
-        while (open && depth <= open.base) {
-          closed.push(open)
-          pending.pop()
-          open = pending[pending.length - 1]
-        }
-      } else {
-        if (leading && blockFrom !== undefined) pending.push({ from: doc.lineAt(blockFrom).from, base: depth })
-        depth++
-      }
-      leading = false
-    }
-  }
-  for (let node = syntaxTree(state).topNode.firstChild; node; node = node.nextSibling) {
-    if (node.name === 'HTMLBlock') count(state.sliceDoc(node.from, node.to), node.from)
-    else if (node.name === 'Paragraph') {
-      for (const tag of node.getChildren('HTMLTag')) count(state.sliceDoc(tag.from, tag.to), undefined)
-    } else continue
-    const end = doc.lineAt(node.to).to
+  /** Index in `blocks` of the block the scan is in. */
+  let current = 0
+  /** Ends the current block, whose last line ends at `end`. */
+  const settle = (end: number) => {
     // Openers come before any closer in a block, so the closed entries go back on top in their old order.
     while (closed.length > 0) {
       const entry = closed.pop() as Pending
       if (depth <= entry.base) {
         found.push({ from: entry.from, to: end })
       } else {
-        entry.fallback ??= end
+        entry.fallback = end
         pending.push(entry)
       }
     }
   }
+  /** Moves the scan to the last block that starts at or before `index` of `html`, settling each block it leaves. */
+  const reach = (index: number) => {
+    for (let next = blocks[current + 1]; next && next.start <= index; next = blocks[current + 1]) {
+      settle(blocks[current]?.to ?? 0)
+      current++
+    }
+  }
+  scanDetailsTags(html, (start, end, closing) => {
+    reach(start)
+    const block = blocks[current]
+    const opener = !closing && block?.htmlBlock && block.start === start ? block : undefined
+    // A tag that the text of another block completes counts in the block holding its `>`.
+    reach(end - 1)
+    if (closing) {
+      depth = Math.max(0, depth - 1)
+      let open = pending[pending.length - 1]
+      while (open && depth <= open.base) {
+        closed.push(open)
+        pending.pop()
+        open = pending[pending.length - 1]
+      }
+    } else {
+      if (opener) pending.push({ from: opener.from, base: depth })
+      depth++
+    }
+  })
+  reach(html.length)
+  settle(blocks[current]?.to ?? 0)
   for (const entry of pending) {
     if (entry.fallback !== undefined) found.push({ from: entry.from, to: entry.fallback })
   }
@@ -243,6 +295,145 @@ export function detailsConstructs(state: EditorState): DetailsConstruct[] {
     if (construct.from >= (outermost[outermost.length - 1]?.to ?? -1)) outermost.push(construct)
   }
   return outermost
+}
+
+/**
+ * Calls `onDetails` with the start, the end (after its `>`) and the kind of each `<details>` and `</details>`
+ * tag that the browser's HTML tokenizer reads in `html`, in one linear pass. Like that tokenizer it skips
+ * comments (`<!-->` and `<!--->` are whole comments, `-->` and `--!>` end one), bogus comments up to the first
+ * `>` (`<?…`, `<!…` such as `<![CDATA[…`, and `</` before a non-letter), attribute values (quoted only right
+ * after `=`), and the content of raw-text elements up to an end tag of the same name (script with its escaped
+ * and double-escaped states; plaintext runs to the end). A tag name runs to a space, `/` or `>`, and a tag that
+ * the text ends inside is no tag.
+ */
+function scanDetailsTags(html: string, onDetails: (start: number, end: number, closing: boolean) => void): void {
+  for (let at = html.indexOf('<'); at !== -1; ) {
+    const next = html.charAt(at + 1)
+    let resume: number
+    if (next === '!') {
+      resume = html.startsWith('--', at + 2) ? commentEnd(html, at + 4) : bogusCommentEnd(html, at + 2)
+    } else if (next === '?') {
+      resume = bogusCommentEnd(html, at + 2)
+    } else {
+      const closing = next === '/'
+      const nameFrom = closing ? at + 2 : at + 1
+      const first = html.charAt(nameFrom)
+      if (!/^[a-z]$/i.test(first)) {
+        // `<` before a non-letter is text; `</>` is dropped.
+        resume = !closing ? at + 1 : first === '>' ? nameFrom + 1 : bogusCommentEnd(html, nameFrom)
+      } else {
+        let nameTo = nameFrom + 1
+        while (nameTo < html.length && !endsTagName(html.charAt(nameTo))) nameTo++
+        const end = tagEnd(html, nameTo)
+        if (end === -1) return
+        const name = html.slice(nameFrom, nameTo).toLowerCase()
+        if (name === 'details') onDetails(at, end, closing)
+        resume = closing ? end : rawTextEnd(html, name, end)
+      }
+    }
+    at = html.indexOf('<', resume)
+  }
+}
+
+/** The offset after the comment whose text starts at `from`, right after its `<!--`, or the text's length. */
+function commentEnd(html: string, from: number): number {
+  if (html.charAt(from) === '>') return from + 1
+  if (html.startsWith('->', from)) return from + 2
+  for (let dashes = html.indexOf('--', from); dashes !== -1; ) {
+    let after = dashes + 2
+    while (html.charAt(after) === '-') after++
+    if (html.charAt(after) === '>') return after + 1
+    if (html.startsWith('!>', after)) return after + 2
+    dashes = html.indexOf('--', after)
+  }
+  return html.length
+}
+
+/** The offset after the first `>` at or after `from`, or the text's length. */
+function bogusCommentEnd(html: string, from: number): number {
+  const close = html.indexOf('>', from)
+  return close === -1 ? html.length : close + 1
+}
+
+function isHtmlSpace(char: string): boolean {
+  return char === ' ' || char === '\t' || char === '\n' || char === '\f' || char === '\r'
+}
+
+function endsTagName(char: string): boolean {
+  return char === '/' || char === '>' || isHtmlSpace(char)
+}
+
+/** The offset after the `>` that ends a tag whose attributes start at `from`, or -1 when the text ends first. */
+function tagEnd(html: string, from: number): number {
+  let at = from
+  while (at < html.length) {
+    const char = html.charAt(at)
+    if (char === '>') return at + 1
+    at++
+    if (char === '/' || isHtmlSpace(char)) continue
+    // An attribute name, whose first character may be `=`, runs to a space, `/`, `>` or `=`.
+    while (at < html.length && !endsTagName(html.charAt(at)) && html.charAt(at) !== '=') at++
+    while (isHtmlSpace(html.charAt(at))) at++
+    if (html.charAt(at) !== '=') continue
+    at++
+    while (isHtmlSpace(html.charAt(at))) at++
+    const quote = html.charAt(at)
+    if (quote === '"' || quote === "'") {
+      const close = html.indexOf(quote, at + 1)
+      if (close === -1) return -1
+      at = close + 1
+    } else {
+      while (at < html.length && html.charAt(at) !== '>' && !isHtmlSpace(html.charAt(at))) at++
+    }
+  }
+  return -1
+}
+
+/** Whether `name` (lower case) starts at `at`, followed by a space, `/` or `>`, as in an end tag that ends raw text. */
+function isTagNameAt(html: string, at: number, name: string): boolean {
+  return html.slice(at, at + name.length).toLowerCase() === name && endsTagName(html.charAt(at + name.length))
+}
+
+/**
+ * Where scanning resumes after the start tag of `name` that ends at `from`: for a raw-text element, at the `<`
+ * of the end tag that ends its content (or the text's length); for any other element, at `from`.
+ */
+function rawTextEnd(html: string, name: string, from: number): number {
+  if (name === 'plaintext') return html.length
+  if (name === 'script') return scriptEnd(html, from)
+  if (!RAW_TEXT[name]) return from
+  for (let at = html.indexOf('</', from); at !== -1; at = html.indexOf('</', at + 2)) {
+    if (isTagNameAt(html, at + 2, name)) return at
+  }
+  return html.length
+}
+
+/**
+ * The offset of the `</script` that ends script content starting at `from`, or the text's length. As in the
+ * browser, `<!--` starts an escape that `-->` ends, and a `<script` inside an escape starts a double escape,
+ * in which a `</script` only goes back to the escape.
+ */
+function scriptEnd(html: string, from: number): number {
+  let escaping: 'none' | 'escaped' | 'double' = 'none'
+  for (let at = from; at < html.length; at++) {
+    const char = html.charAt(at)
+    if (char === '-' && escaping !== 'none' && html.startsWith('-->', at)) {
+      escaping = 'none'
+      at += 2
+    } else if (char === '<') {
+      if (html.charAt(at + 1) === '/' && isTagNameAt(html, at + 2, 'script')) {
+        if (escaping !== 'double') return at
+        escaping = 'escaped'
+      } else if (escaping === 'none' && html.startsWith('!--', at + 1)) {
+        // Step onto the `--`, which can also end the escape, as in `<!-->`.
+        escaping = 'escaped'
+        at++
+      } else if (escaping === 'escaped' && isTagNameAt(html, at + 1, 'script')) {
+        escaping = 'double'
+      }
+    }
+  }
+  return html.length
 }
 
 interface ParsedImage {
