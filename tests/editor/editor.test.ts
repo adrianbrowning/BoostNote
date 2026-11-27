@@ -514,6 +514,25 @@ describe('details widget', () => {
     expect(onChange).not.toHaveBeenCalled()
   })
 
+  it('gives a details with no summary a Details summary that toggles on a click', () => {
+    const doc = 'Intro\n\n<details>\n\nbody\n\n</details>\n\nend'
+    const { editor, parent, onChange } = mountFocused(doc)
+    const summary = parent.querySelector<HTMLElement>('.cm-lp-details details > summary')
+    const details = summary?.parentElement
+    if (!summary || !details) throw new Error('no summary in the details widget')
+    expect(summary.textContent).toBe('Details')
+    expect(summary.tabIndex).toBe(0)
+    for (const open of [true, false]) {
+      summary.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+      summary.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+      expect(details.hasAttribute('open')).toBe(open)
+    }
+    expect(editor.view.state.doc.toString()).toBe(doc)
+    expect(editor.view.state.selection.main.head).toBe(doc.length)
+    expect(parent.querySelector('.cm-lp-details')).not.toBeNull()
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
   it('moves the cursor into the construct on a click outside the summary; an edit undoes to the original', () => {
     const { editor, parent } = mountFocused(DOC)
     // Real DOM focus in happy-dom re-enters CodeMirror updates (a synchronous selectionchange), so it is stubbed.

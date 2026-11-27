@@ -134,23 +134,32 @@ returns `{ view, setDoc(doc, { preserveSelection }), setReadOnly, setTheme, focu
   the selection is outside them. Blocks inside a quote or list item stay as source. While the view is
   unfocused (`live-preview/selection.ts` tracks focus in state via `EditorView.focusChangeEffect`) the
   selection counts as absent, so the whole note renders, including the construct under the cursor.
-- **HTML widget.** A top-level `<details>` construct (the sibling blocks from an HTML block that opens
-  `<details>` to the first block end where every `details` tag opened since then is closed, nesting counted)
-  becomes one block widget. Tags count as the browser reads the rendered fragment: `detailsConstructs` scans,
-  in one linear pass, one text standing in for markdown-it's HTML (HTML as written, `<p>`…`</p>` around other
-  blocks, `"">` for markup with a quoted attribute, other text with `<`, `>` and `"` blanked), so a comment,
-  raw-text element, attribute value or tag left open in one block runs on until that HTML ends it, except that
-  an HTML block outside every open `details` tag starts afresh. It skips tags in tables and code, comments
-  (`<!-->` included), bogus comments (`<?…>`, `<!…>`, `<![CDATA[…>`), attribute values and the content of
-  script, style, textarea, title, xmp, iframe, noembed, noframes, noscript and plaintext; each skip stops at
-  the next HTML block where the scan may start afresh, so the scan stays linear. In a heading, quote or list
-  item, a `<details>` closes at that element's end, and a `</details>` with none open in it closes one opened
-  outside, which can end a construct at the top-level block holding it; the elements inside a details that a
-  `</details>` closes end with it, as in the browser. Sections written back
-  to back in one HTML block form one construct, and when no block end closes
-  them all, a construct whose matching `</details>` was found ends at the last block where all its sections
-  were closed. The widget (`DetailsWidget`) covers the construct's full lines; an unmatched `<details>`, one
-  in a quote or list item, and HTML comments stay as source. While the selection touches a construct, all its
+- **HTML widget.** A top-level `<details>` construct becomes one block widget. `detailsConstructs` finds the
+  constructs with these rules and no others; a note outside them may show as source where the browser would
+  render a widget, which is safe. Every pass is linear in the note length: one walk of the syntax tree with no
+  recursion, one scan of the tags, and each open element pushed and popped once.
+  - *Stand-in HTML.* The scan reads one text standing in for markdown-it's HTML: HTML blocks and inline HTML as
+    written, `<p>`…`</p>` around other blocks, `"">` for markup with a quoted attribute (links, images,
+    headings, code fences, tasks, math), nothing for link reference definitions, and other text, code
+    included, with `<`, `>` and `"` blanked. So a comment, raw-text element, attribute value or tag left open
+    in one block runs on until that text ends it, except that an HTML block met while no top-level `details`
+    is open starts the scan afresh.
+  - *Details tags.* A start or end tag named `details` (any case), read as the browser's tokenizer reads tags:
+    never in comments (`<!-->` included), bogus comments (`<?…>`, `<!…>`, `<![CDATA[…>`, `</` before a
+    non-letter), attribute values (quoted only right after `=`), or the raw text of script (with its escaped
+    states), style, textarea, title, xmp, iframe, noembed, noframes and noscript up to an end tag of the same
+    name, and plaintext to the end. Each skip stops at the next HTML block where the scan may start afresh.
+  - *Scopes.* A heading, blockquote or list item ends every `details` opened in it at its end; details tags in
+    a table are ignored.
+  - *Closers.* A `</details>` closes the innermost open `details`, in its scope or outside it, and ends the
+    scopes opened inside that `details`, as in the browser; with none open it is ignored.
+  - *Constructs.* A construct opens at a top-level `details` (outside every scope) whose `<` starts an HTML
+    block, and ends at the last line of the first block that ends with every top-level `details` opened since
+    then closed, so sections written back to back in one HTML block form one construct. When no block end
+    closes them all, a construct whose own `</details>` came ends at the last block that ended with all its
+    sections closed. Unclosed and nested constructs are left out, and an HTML comment stays as source.
+
+  The widget (`DetailsWidget`) covers the construct's full lines. While the selection touches a construct, all its
   lines show as exact source: no inner widget is built and no marker is hidden there. Its content is
   `renderMarkdownFragment` of the
   construct's source
@@ -163,7 +172,8 @@ returns `{ view, setDoc(doc, { preserveSelection }), setReadOnly, setTheme, focu
   `sanitizeHtmlFragment` (`render/sanitize.ts`), an allow-list DOM walker over an inert `<template>` that
   reads the same allow-list as the export's sanitize-html, plain data in `src/shared/html-policy.ts`
   (`HTML_POLICY`); note content is never assigned to `innerHTML` of a connected element. A click on a
-  summary (the first `<summary>` of its `<details>`; a later one is body content), or Enter or Space on a
+  summary (the first `<summary>` of its `<details>`; a later one is body content, and a `<details>` with none
+  gets a `Details` summary, the browser's label), or Enter or Space on a
   focused one (summaries take `tabIndex` 0), opens or closes the disclosure
   in the widget DOM only: the document and the cursor do not change, and `open` in the source sets only the
   initial state. A click elsewhere in the widget, or an arrow key on any focused element in it, puts the cursor

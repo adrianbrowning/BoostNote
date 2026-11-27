@@ -174,7 +174,8 @@ const isModLinkPress = (event: Event) =>
  * summary, or Enter or Space on a focused one, opens or closes its disclosure in the widget DOM and never edits
  * the document or moves the cursor. A click elsewhere in the widget, or an arrow key on any focused element in
  * it, puts the cursor at the construct's start, which shows its source. A summary is the first `<summary>` of
- * its `<details>`; a later one is body content. The editor sees only a mousedown or click outside a summary, a
+ * its `<details>`; a later one is body content, and a `<details>` with none gets a `Details` summary, the label
+ * the browser shows for it. The editor sees only a mousedown or click outside a summary, a
  * Cmd/Ctrl-press on a link anywhere in the widget (so `openLinkOnModClick` opens it through `onOpenLink` and keeps
  * a plain click on a body link from navigating) and a drop (so a dropped image goes into the note); keys, input
  * and clipboard events on a focused summary or body link get only the browser's defaults.
@@ -203,6 +204,14 @@ export class DetailsWidget extends WidgetType {
         userEvent: 'select',
       })
       view.focus()
+    }
+    // A details without a summary gets the browser's fallback label as a real one: events on the fallback in the
+    // shadow tree reach the listeners as events on the details, which then could not tell it from the body.
+    for (const details of wrap.querySelectorAll('details')) {
+      if ([...details.children].some((child) => child.localName === 'summary')) continue
+      const summary = document.createElement('summary')
+      summary.textContent = 'Details'
+      details.prepend(summary)
     }
     // Toggled by these listeners, not natively: a click made from Enter or Space then cannot toggle twice.
     for (const summary of wrap.querySelectorAll<HTMLElement>('details > summary')) {

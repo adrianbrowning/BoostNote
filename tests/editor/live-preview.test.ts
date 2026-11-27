@@ -279,6 +279,23 @@ describe('details widgets', () => {
     },
   )
 
+  it('builds widgets after a blockquote nested thousands of levels deep', () => {
+    const state = markdownState(`${'> '.repeat(20000)}x\n\n${DETAILS}\n\nafter`).update({}).state
+    const found = decorationList(buildPreviewWidgets(state)).map((range) => state.sliceDoc(range.from, range.to))
+    expect(found).toEqual([DETAILS])
+    expect(() => buildMarkerDecorations(state)).not.toThrow()
+  })
+
+  it('builds widgets in linear time for many closers in a deep blockquote', () => {
+    const state = markdownState(`${'> '.repeat(3000)}${'</details>'.repeat(40000)}\n\n${DETAILS}\n\nafter`).update(
+      {},
+    ).state
+    const start = performance.now()
+    const found = decorationList(buildPreviewWidgets(state)).map((range) => state.sliceDoc(range.from, range.to))
+    expect(performance.now() - start).toBeLessThan(200)
+    expect(found).toEqual([DETAILS])
+  })
+
   it('renders back-to-back sections sharing an HTML block as one widget covering both', () => {
     const both =
       '<details>\n<summary>A</summary>\n\na body\n\n</details>\n<details>\n<summary>B</summary>\n\nb body\n\n</details>'

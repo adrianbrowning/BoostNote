@@ -1,7 +1,7 @@
 import { syntaxTree } from '@codemirror/language'
 import { type EditorState, type Range, StateField } from '@codemirror/state'
 import { Decoration, type DecorationSet, EditorView, type WidgetType } from '@codemirror/view'
-import type { SyntaxNode } from '@lezer/common'
+import type { SyntaxNode, SyntaxNodeRef } from '@lezer/common'
 
 import { isRelativeLink } from '../../shared/vault-ids.ts'
 import { editorHost, editorTheme } from '../config.ts'
@@ -226,84 +226,44 @@ export interface DetailsConstruct {
 }
 
 /**
- * The top-level details constructs in document order, found in one linear pass over the Document's children.
- * A construct starts at an HTML block whose text starts with `<details>` and ends at the first block end where
- * every `details` tag opened since then is closed (nesting counted), so sections written back to back in one
- * HTML block form one construct. When no block end closes them all, a construct whose matching `</details>`
- * was found ends at the last block where all its sections were closed, so the sections before one that is
- * never closed stay matched.
+ * The top-level details constructs in document order. Every pass is linear in the note length: one iterative
+ * walk of the syntax tree builds the stand-in HTML (`standInHtml`), one scan reads its tags (`scanDetailsTags`),
+ * and each open element is pushed and popped once. The rules, all that the scan follows; a note outside them
+ * may show as source where the browser would render a widget, which is safe:
  *
- * Tags count as the browser reads the fragment markdown-it renders. The document is scanned as one text that
- * stands in for that HTML: HTML blocks and inline HTML as written, a `<p>` and `</p>` around every other
- * block, a `"">` for markup that markdown-it writes with a quoted attribute (`QUOTED_MARKUP`), and other text
- * with `<`, `>` and `"` blanked, as markdown-it escapes them. So a comment, raw-text element, attribute value
- * or tag left open in one block runs on into the next until that HTML would end it (an apostrophe in a
- * paragraph ends a single-quoted value), except that each HTML block outside every open `details` tag starts
- * afresh, as the widget renders a construct starting there alone. Tags count in emphasis and links too, never
- * in code, comments, bogus comments, attribute values or raw-text content (see `scanDetailsTags`). Tags in a
- * table do not count, and in a heading, blockquote or list item (`DETAILS_SCOPES`, nested ones included) they
- * count as the browser reads them there: a `<details>` is closed at that element's end, so it neither nests
- * what follows nor starts a construct, and a `</details>` closes the last one still open in an element holding
- * it, or else one opened outside, which ends a construct at the line end of the top-level block holding it; the
- * elements inside the details it closes end with it, so later tags in them count outside them. An unmatched
- * `<details>` starts no construct, and constructs nested in another are left out.
+ * - **Stand-in HTML.** The scan reads one text standing in for markdown-it's HTML: HTML blocks and inline HTML
+ *   as written, `<p>`…`</p>` around every other block, `"">` at the start of markup that markdown-it writes
+ *   with a quoted attribute (`QUOTED_MARKUP`), nothing for a link reference definition, and other text with
+ *   `<`, `>` and `"` blanked, as markdown-it escapes them; code (`TEXT_NODES`) is text. So a comment, raw-text
+ *   element, attribute value or tag left open in one block runs on until that text ends it, except that an
+ *   HTML block met while no top-level `details` is open starts the scan afresh, as the widget renders a
+ *   construct starting there alone.
+ * - **Details tags.** A `<details>` or `</details>` is a start or end tag named `details` in any case, read as
+ *   the browser's tokenizer reads tags, never inside comments, bogus comments, attribute values or raw text
+ *   (see `scanDetailsTags` for those, and `RAW_TEXT`, script and plaintext for the raw-text elements).
+ * - **Scopes.** A heading, blockquote or list item (`DETAILS_SCOPES` `element`) ends every `details` opened in
+ *   it at its end. A table (`table`) is a wall: details tags in it are ignored.
+ * - **Closers.** A `</details>` closes the innermost open `details`, in its scope or outside it, and ends the
+ *   scopes opened inside that `details`, so later tags in them count outside them. With none open it is
+ *   ignored.
+ * - **Constructs.** A construct opens at a top-level `details` (one opened outside every scope) whose `<` is
+ *   the first character of an HTML block, and ends at the last line of the first block that ends with every
+ *   top-level `details` opened since then closed, so sections written back to back in one HTML block form one
+ *   construct. When no block end closes them all, a construct whose own `</details>` came ends at the last
+ *   block that ended with all its sections closed. An unclosed construct and one nested in another are left
+ *   out.
  */
 export function detailsConstructs(state: EditorState): DetailsConstruct[] {
-  const doc = state.doc
-  /** The scanned text: each top-level block's stand-in HTML, one line break apart. */
-  let html = ''
-  /**
-   * The top-level blocks in document order: where each one's part of `html` starts, whether it is an HTML
-   * block (whose text starts at that offset, so a `<details>` there opens a construct), its first line start
-   * and its last line end.
-   */
-  const blocks: { start: number; htmlBlock: boolean; from: number; to: number }[] = []
-  /**
-   * The nodes of `DETAILS_SCOPES` in document order: their kind, their part of `html` and how many `details`
-   * opened in them are still open.
-   */
-  type Scope = { kind: 'element' | 'table'; start: number; end: number; open: number }
-  const scopes: Scope[] = []
-  const addRendered = (node: SyntaxNode) => {
-    // A link reference definition renders nothing.
-    if (node.name === 'LinkReference') return
-    if (HTML_NODES[node.name]) {
-      html += state.sliceDoc(node.from, node.to)
-      return
-    }
-    const kind = DETAILS_SCOPES[node.name]
-    const scope: Scope | undefined = kind ? { kind, start: html.length, end: html.length, open: 0 } : undefined
-    if (scope) scopes.push(scope)
-    const block = node.type.is('Block')
-    if (block) html += '<p>'
-    if (QUOTED_MARKUP[node.name]) html += '"">'
-    let at = node.from
-    if (!TEXT_NODES[node.name]) {
-      for (let child = node.firstChild; child; child = child.nextSibling) {
-        html += escapedText(state.sliceDoc(at, child.from))
-        addRendered(child)
-        at = child.to
-      }
-    }
-    html += escapedText(state.sliceDoc(at, node.to))
-    if (block) html += '</p>'
-    if (scope) scope.end = html.length
-  }
-  for (let node = syntaxTree(state).topNode.firstChild; node; node = node.nextSibling) {
-    if (node.name === 'LinkReference') continue
-    if (html !== '') html += '\n'
-    const start = html.length
-    addRendered(node)
-    blocks.push({
-      start,
-      htmlBlock: node.name === 'HTMLBlock',
-      from: doc.lineAt(node.from).from,
-      to: doc.lineAt(node.to).to,
-    })
-  }
-
+  const { html, blocks, scopes } = standInHtml(state)
   const found: DetailsConstruct[] = []
-  /** Number of open `details` tags. */
+  /**
+   * The open elements at the scan position, innermost last: scopes and `details`. `end` is where one ends in
+   * `html`: a scope's end, for a `details` in a scope that scope's end, and for a top-level `details` never.
+   * `closes` is the index of the `details` that a `</details>` here closes, or -1 for none.
+   */
+  type Open = { end: number; table: boolean; closes: number }
+  const stack: Open[] = []
+  /** Number of open top-level `details`. */
   let depth = 0
   /**
    * Constructs whose tags are still open: their first line start, the depth before their opener and, once a
@@ -318,8 +278,7 @@ export function detailsConstructs(state: EditorState): DetailsConstruct[] {
   /** Ends the current block, whose last line ends at `end`. */
   const settle = (end: number) => {
     // Openers come before any closer in a block, so the closed entries go back on top in their old order.
-    while (closed.length > 0) {
-      const entry = closed.pop() as Pending
+    for (let entry = closed.pop(); entry; entry = closed.pop()) {
       if (depth <= entry.base) {
         found.push({ from: entry.from, to: end })
       } else {
@@ -335,52 +294,46 @@ export function detailsConstructs(state: EditorState): DetailsConstruct[] {
       current++
     }
   }
-  /** The scopes that hold the tag the scan is at, outermost first. */
-  const holders: Scope[] = []
   /** Index in `scopes` of the first scope the scan has not entered. */
   let nextScope = 0
-  /** Moves `holders` to the scopes that hold `index` of `html`. */
+  const popEnded = (index: number) => {
+    while ((stack.at(-1)?.end ?? Number.POSITIVE_INFINITY) <= index) stack.pop()
+  }
+  /** Moves `stack` to the elements open at `index` of `html`. */
   const enterScopes = (index: number) => {
     for (let scope = scopes[nextScope]; scope && scope.start <= index; scope = scopes[++nextScope]) {
-      while ((holders.at(-1)?.end ?? Number.POSITIVE_INFINITY) <= scope.start) holders.pop()
-      holders.push(scope)
+      popEnded(scope.start)
+      const table = scope.kind === 'table'
+      stack.push({ end: scope.end, table, closes: table ? -1 : (stack.at(-1)?.closes ?? -1) })
     }
-    while ((holders.at(-1)?.end ?? Number.POSITIVE_INFINITY) <= index) holders.pop()
+    popEnded(index)
   }
-  const htmlBlockStarts = blocks.filter((block) => block.htmlBlock).map((block) => block.start)
   scanDetailsTags(
     html,
-    htmlBlockStarts,
+    blocks.filter((block) => block.htmlBlock).map((block) => block.start),
     () => depth === 0,
     (start, end, closing) => {
       reach(start)
       enterScopes(start)
-      const holder = holders[holders.length - 1]
-      if (holder?.kind === 'table') return
+      const top = stack.at(-1)
+      if (top?.table) return
       const block = blocks[current]
       const opener = !closing && block?.htmlBlock && block.start === start ? block : undefined
       // A tag that the text of another block completes counts in the block holding its `>`.
       reach(end - 1)
       if (closing) {
-        // The browser pops the elements inside the details it closes, so later tags in them count outside.
-        const owner = holders.findLast((scope) => scope.open > 0)
-        if (owner) {
-          owner.open--
-          holders.length = holders.indexOf(owner) + 1
-          return
-        }
-        if (depth === 0) return
-        holders.length = 0
+        const index = top?.closes ?? -1
+        const target = stack[index]
+        if (!target) return
+        stack.length = index
+        if (target.end !== Number.POSITIVE_INFINITY) return
         depth--
-        let open = pending[pending.length - 1]
-        while (open && depth <= open.base) {
-          closed.push(open)
-          pending.pop()
-          open = pending[pending.length - 1]
-        }
-      } else if (holder) {
-        holder.open++
+        const last = pending.at(-1)
+        if (last && depth <= last.base) closed.push(pending.pop() as Pending)
       } else {
+        const scopeEnd = top?.end ?? Number.POSITIVE_INFINITY
+        stack.push({ end: scopeEnd, table: false, closes: stack.length })
+        if (scopeEnd !== Number.POSITIVE_INFINITY) return
         if (opener) pending.push({ from: opener.from, base: depth })
         depth++
       }
@@ -397,6 +350,91 @@ export function detailsConstructs(state: EditorState): DetailsConstruct[] {
     if (construct.from >= (outermost[outermost.length - 1]?.to ?? -1)) outermost.push(construct)
   }
   return outermost
+}
+
+/** A top-level block in the stand-in HTML. */
+interface StandInBlock {
+  /** Where its part of `html` starts. */
+  start: number
+  /** Whether it is an HTML block, whose text starts at `start`. */
+  htmlBlock: boolean
+  /** Its first line start and last line end in the document. */
+  from: number
+  to: number
+}
+
+/** A node of `DETAILS_SCOPES` and its part of `html`, from its start to its end. */
+interface StandInScope {
+  kind: 'element' | 'table'
+  start: number
+  end: number
+}
+
+/**
+ * The text that stands in for the HTML markdown-it renders for the document (see `detailsConstructs`), with its
+ * top-level blocks, one line break apart, and its scopes in document order. One walk of the syntax tree, with
+ * no recursion, so a deeply nested quote or list cannot overflow the call stack.
+ */
+function standInHtml(state: EditorState): { html: string; blocks: StandInBlock[]; scopes: StandInScope[] } {
+  const doc = state.doc
+  let html = ''
+  const blocks: StandInBlock[] = []
+  const scopes: StandInScope[] = []
+  /** The scopes the walk is in, innermost last. */
+  const inScopes: StandInScope[] = []
+  /** The document offset up to which the text of the nodes entered is in `html`. */
+  let at = 0
+  /** Nodes entered and not yet left, the Document left out. */
+  let level = 0
+  const text = (to: number) => {
+    html += escapedText(state.sliceDoc(at, to))
+    at = to
+  }
+  const close = (node: SyntaxNodeRef) => {
+    text(node.to)
+    if (node.type.is('Block')) html += '</p>'
+    if (DETAILS_SCOPES[node.name]) (inScopes.pop() as StandInScope).end = html.length
+  }
+  syntaxTree(state).iterate({
+    enter(node) {
+      if (node.name === 'Document') return
+      if (level > 0) text(node.from)
+      if (node.name === 'LinkReference') {
+        at = node.to
+        return false
+      }
+      if (level === 0) {
+        if (html !== '') html += '\n'
+        at = node.from
+        const htmlBlock = node.name === 'HTMLBlock'
+        blocks.push({ start: html.length, htmlBlock, from: doc.lineAt(node.from).from, to: doc.lineAt(node.to).to })
+      }
+      if (HTML_NODES[node.name]) {
+        html += state.sliceDoc(node.from, node.to)
+        at = node.to
+        return false
+      }
+      const kind = DETAILS_SCOPES[node.name]
+      if (kind) {
+        const scope = { kind, start: html.length, end: html.length }
+        scopes.push(scope)
+        inScopes.push(scope)
+      }
+      if (node.type.is('Block')) html += '<p>'
+      if (QUOTED_MARKUP[node.name]) html += '"">'
+      if (TEXT_NODES[node.name]) {
+        close(node)
+        return false
+      }
+      level++
+    },
+    leave(node) {
+      if (node.name === 'Document') return
+      level--
+      close(node)
+    },
+  })
+  return { html, blocks, scopes }
 }
 
 /**
