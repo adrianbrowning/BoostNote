@@ -266,19 +266,23 @@ describe('details widgets', () => {
     expect(widgets('<!-- note -->\n\nafter‸')).toEqual([])
   })
 
-  /** The widget texts for `prefix`, DETAILS and a paragraph, on a state whose whole parse is in its field. */
-  const detailsAfter = (prefix: string) => {
+  /** A state for `prefix`, DETAILS and a paragraph, whose whole parse is in its field. */
+  const parsedAfter = (prefix: string) =>
     // markdownState parses the whole doc; an empty transaction moves that tree into the state's field.
-    const state = markdownState(`${prefix}${DETAILS}\n\nafter`).update({}).state
-    return decorationList(buildPreviewWidgets(state)).map((range) => state.sliceDoc(range.from, range.to))
-  }
-  /** Asserts that building widgets after `prefix(n)` finds DETAILS and grows linearly with `n`. */
+    markdownState(`${prefix}${DETAILS}\n\nafter`).update({}).state
+  const widgetTexts = (state: EditorState) =>
+    decorationList(buildPreviewWidgets(state)).map((range) => state.sliceDoc(range.from, range.to))
+  /** Asserts that building widgets after `prefix(n)` finds DETAILS and grows linearly with `n`; parsing is untimed. */
   const expectLinearAfter = (prefix: (n: number) => string, n: number) => {
+    let found: string[] = []
     const ratio = growthRatio(
-      (size) => prefix(size),
-      (text) => expect(detailsAfter(text)).toEqual([DETAILS]),
+      (size) => parsedAfter(prefix(size)),
+      (state) => {
+        found = widgetTexts(state)
+      },
       n,
     )
+    expect(found).toEqual([DETAILS])
     // Linear growth gives about 4 for the 4x input, quadratic about 16.
     expect(ratio).toBeLessThan(8)
   }
@@ -296,12 +300,13 @@ describe('details widgets', () => {
 
   it('builds widgets after a blockquote nested thousands of levels deep', () => {
     const prefix = `${'> '.repeat(20000)}x\n\n`
-    expect(detailsAfter(prefix)).toEqual([DETAILS])
+    expect(widgetTexts(parsedAfter(prefix))).toEqual([DETAILS])
     expect(() => buildMarkerDecorations(markdownState(`${prefix}${DETAILS}`))).not.toThrow()
   })
 
   it('builds widgets in linear time for many closers in a deep blockquote', () => {
-    expectLinearAfter((n) => `${'> '.repeat(3000)}${'</details>'.repeat(n)}\n\n`, 10000)
+    // Depth and closers both grow with n, so work per closer that grows with the depth shows as quadratic.
+    expectLinearAfter((n) => `${'> '.repeat(n / 4)}${'</details>'.repeat(n)}\n\n`, 8000)
   })
 
   it('renders back-to-back sections sharing an HTML block as one widget covering both', () => {
