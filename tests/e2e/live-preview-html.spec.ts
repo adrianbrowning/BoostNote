@@ -42,7 +42,10 @@ test('Enter on a focused details summary toggles it and an arrow key shows its s
   const summary = details.getByText('More', { exact: true })
   const body = details.getByText('The hidden body text.')
   await expect(summary).toBeVisible()
-  await summary.focus()
+  // Tab in the note text indents; Escape and then Tab move the focus out of the text to the summary.
+  await editor.getByText('Intro paragraph.').click()
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Tab')
   await expect(summary).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(body).toBeVisible()
@@ -103,8 +106,11 @@ test.describe('a details body link', () => {
     const summary = details.getByText('More', { exact: true })
     const link = details.getByRole('link', { name: 'other' })
     await expect(summary).toBeVisible()
-    // Tab in the editor text indents, so the summary is focused directly; from there on the browser moves focus.
-    await summary.focus()
+    // Tab in the note text indents; Escape and then Tab move the focus out of the text to the summary.
+    await editor.getByText('Intro paragraph.').click()
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Tab')
+    await expect(summary).toBeFocused()
     await page.keyboard.press('Enter')
     await expect(link).toBeVisible()
     await page.keyboard.press('Tab')

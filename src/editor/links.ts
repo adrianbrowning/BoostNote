@@ -19,12 +19,25 @@ export function linkAt(state: EditorState, pos: number): string | undefined {
   return undefined
 }
 
-/** Cmd-click (macOS) / Ctrl-click opens a link in the source or inside a rendered widget (tables, details). */
+/** Whether `event` is a Cmd (macOS) / Ctrl press or click of the main button. */
+export function isModClick(event: MouseEvent): boolean {
+  return event.button === 0 && (event.metaKey || event.ctrlKey)
+}
+
+/** The link (`a[href]`) under a Cmd/Ctrl press or click of the main button, which `openLinkOnModClick` opens. */
+export function modClickLink(event: Event): Element | null {
+  if (!(event instanceof MouseEvent) || !isModClick(event) || !(event.target instanceof Element)) return null
+  return event.target.closest('a[href]')
+}
+
+/**
+ * Cmd-click (macOS) / Ctrl-click opens a link in the source or inside a rendered widget. Every widget that renders
+ * note HTML carries the `cm-lp-rendered` class, under which a plain click on a link never navigates the app window.
+ */
 export const openLinkOnModClick = EditorView.domEventHandlers({
   mousedown(event, view) {
-    if (event.button !== 0 || !(event.metaKey || event.ctrlKey)) return false
-    const anchor = event.target instanceof Element ? event.target.closest('a[href]') : null
-    let href = anchor?.getAttribute('href') ?? undefined
+    if (!isModClick(event)) return false
+    let href = modClickLink(event)?.getAttribute('href') ?? undefined
     if (!href) {
       const pos = view.posAtCoords({ x: event.clientX, y: event.clientY })
       if (pos !== null) href = linkAt(view.state, pos)
@@ -36,7 +49,7 @@ export const openLinkOnModClick = EditorView.domEventHandlers({
   },
   click(event) {
     // Plain clicks on links inside widgets must not navigate the app window.
-    if (event.target instanceof Element && event.target.closest('.cm-lp-table a[href], .cm-lp-details a[href]')) {
+    if (event.target instanceof Element && event.target.closest('.cm-lp-rendered a[href]')) {
       event.preventDefault()
     }
     return false

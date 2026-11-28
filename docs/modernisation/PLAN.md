@@ -147,7 +147,7 @@ returns `{ view, setDoc(doc, { preserveSelection }), setReadOnly, setTheme, focu
   - *Details tags.* A start or end tag named `details` (any case), read as the browser's tokenizer reads tags:
     never in comments (`<!-->` included), bogus comments (`<?…>`, `<!…>`, `<![CDATA[…>`, `</` before a
     non-letter), attribute values (quoted only right after `=`), or the raw text of script (with its escaped
-    states), style, textarea, title, xmp, iframe, noembed, noframes and noscript up to an end tag of the same
+    states), style, textarea, title, xmp, iframe, noembed and noframes up to an end tag of the same
     name, and plaintext to the end. Each skip stops at the next HTML block where the scan may start afresh.
   - *Scopes.* A heading, blockquote or list item ends every `details` opened in it at its end; details tags in
     a table are ignored.

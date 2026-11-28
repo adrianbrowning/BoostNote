@@ -1,7 +1,7 @@
 import { syntaxTree } from '@codemirror/language'
-import { type EditorState, type Range, StateField } from '@codemirror/state'
+import { type EditorState, type Range, StateField, type Text } from '@codemirror/state'
 import { Decoration, type DecorationSet, EditorView, type WidgetType } from '@codemirror/view'
-import type { SyntaxNode, SyntaxNodeRef } from '@lezer/common'
+import type { SyntaxNode, SyntaxNodeRef, Tree } from '@lezer/common'
 
 import { isRelativeLink } from '../../shared/vault-ids.ts'
 import { editorHost, editorTheme } from '../config.ts'
@@ -21,11 +21,11 @@ import {
 const MATH_FENCES: Record<string, true> = { math: true, latex: true, katex: true, tex: true }
 
 /**
- * Elements whose content the browser reads as text up to an end tag of the same name: raw text, RCDATA and,
- * as the scripting flag is on in Electron, noscript. Script and plaintext have their own rules. A Set, as the
- * key is a tag name from note text, which must not match an inherited property such as `constructor`.
+ * Elements whose content the browser reads as text up to an end tag of the same name: raw text and RCDATA.
+ * Script and plaintext have their own rules. A Set, as the key is a tag name from note text, which must not
+ * match an inherited property such as `constructor`.
  */
-const RAW_TEXT = new Set(['style', 'textarea', 'title', 'xmp', 'iframe', 'noembed', 'noframes', 'noscript'])
+const RAW_TEXT = new Set(['style', 'textarea', 'title', 'xmp', 'iframe', 'noembed', 'noframes'])
 
 /** Block and inline nodes that markdown-it writes into its HTML as their source text. */
 const HTML_NODES: Record<string, true> = {
@@ -225,6 +225,14 @@ export interface DetailsConstruct {
   to: number
 }
 
+/** The last `detailsConstructs` result per syntax tree, with the document it was computed for. */
+const constructsByTree = new WeakMap<Tree, { doc: Text; constructs: DetailsConstruct[] }>()
+
+/** The details constructs that the selection touches, whose exact source shows. */
+export function revealedConstructs(state: EditorState): DetailsConstruct[] {
+  return detailsConstructs(state).filter((construct) => selectionTouches(state, construct.from, construct.to))
+}
+
 /**
  * The top-level details constructs in document order. Every pass is linear in the note length: one iterative
  * walk of the syntax tree builds the stand-in HTML (`standInHtml`), one scan reads its tags (`scanDetailsTags`),
@@ -240,8 +248,8 @@ export interface DetailsConstruct {
  *   construct starting there alone.
  * - **Details tags.** A `<details>` or `</details>` is a start or end tag named `details` in any case, read as
  *   the browser's tokenizer reads tags, never inside comments, bogus comments, attribute values or raw text
- *   (see `scanDetailsTags`). The raw-text elements are style, textarea, title, xmp, iframe, noembed, noframes
- *   and noscript (`RAW_TEXT`, up to an end tag of the same name), script (with its escaped states, up to
+ *   (see `scanDetailsTags`). The raw-text elements are style, textarea, title, xmp, iframe, noembed and
+ *   noframes (`RAW_TEXT`, up to an end tag of the same name), script (with its escaped states, up to
  *   `</script`) and plaintext (to the end).
  * - **Scopes.** A heading, blockquote or list item (`DETAILS_SCOPES` `element`) ends every `details` opened in
  *   it at its end. A table (`table`) is a wall: details tags in it are ignored.
@@ -249,13 +257,26 @@ export interface DetailsConstruct {
  *   scopes opened inside that `details`, so later tags in them count outside them. With none open it is
  *   ignored.
  * - **Constructs.** A construct opens at a top-level `details` (one opened outside every scope) whose `<` is
- *   the first character of an HTML block, and ends at the last line of the first block that ends with every
- *   top-level `details` opened since then closed, so sections written back to back in one HTML block form one
- *   construct. When no block end closes them all, a construct whose own `</details>` came ends at the last
- *   block that ended with all its sections closed. An unclosed construct and one nested in another are left
- *   out.
+ *   the first character of an HTML block, so it starts at an HTML block whose text starts with a `details`
+ *   start tag (any case, attributes such as `open` allowed). It ends at the last line of the first block that
+ *   ends with every top-level `details` opened since then closed, so sections written back to back in one HTML
+ *   block form one construct. When no block end closes them all, a construct whose own `</details>` came ends
+ *   at the last block that ended with all its sections closed. An unclosed construct and one nested in another
+ *   are left out.
+ *
+ * The result depends only on the document and its syntax tree, so it is kept per tree: a selection-only
+ * transaction, or a second caller for the same state, gets it without a new scan.
  */
 export function detailsConstructs(state: EditorState): DetailsConstruct[] {
+  const tree = syntaxTree(state)
+  const cached = constructsByTree.get(tree)
+  if (cached?.doc === state.doc) return cached.constructs
+  const constructs = scanConstructs(state)
+  constructsByTree.set(tree, { doc: state.doc, constructs })
+  return constructs
+}
+
+function scanConstructs(state: EditorState): DetailsConstruct[] {
   const { html, blocks, scopes } = standInHtml(state)
   /** Every construct opener in document order, so the constructs come out in order with no sort. */
   const openers: Pending[] = []
@@ -280,7 +301,8 @@ export function detailsConstructs(state: EditorState): DetailsConstruct[] {
   let current = 0
   /** Ends the current block, whose last line ends at `end`. */
   const settle = (end: number) => {
-    // Openers come before any closer in a block, so the closed entries go back on top in their old order.
+    // Only the opener at a block's start adds an entry, and it comes before any closer in the block, so the
+    // closed entries go back on top in their old order.
     for (let entry = closed.pop(); entry; entry = closed.pop()) {
       if (depth <= entry.base) {
         entry.to = end
@@ -381,6 +403,8 @@ interface StandInScope {
  */
 function standInHtml(state: EditorState): { html: string; blocks: StandInBlock[]; scopes: StandInScope[] } {
   const doc = state.doc
+  // One copy of the text: a `sliceDoc` per node costs a facet lookup and a descent of the document tree.
+  const source = doc.toString()
   let html = ''
   const blocks: StandInBlock[] = []
   const scopes: StandInScope[] = []
@@ -391,7 +415,7 @@ function standInHtml(state: EditorState): { html: string; blocks: StandInBlock[]
   /** Nodes entered and not yet left, the Document left out. */
   let level = 0
   const text = (to: number) => {
-    html += escapedText(state.sliceDoc(at, to))
+    html += escapedText(source.slice(at, to))
     at = to
   }
   const close = (node: SyntaxNodeRef) => {
@@ -414,7 +438,7 @@ function standInHtml(state: EditorState): { html: string; blocks: StandInBlock[]
         blocks.push({ start: html.length, htmlBlock, from: doc.lineAt(node.from).from, to: doc.lineAt(node.to).to })
       }
       if (HTML_NODES[node.name]) {
-        html += state.sliceDoc(node.from, node.to)
+        html += source.slice(node.from, node.to)
         at = node.to
         return false
       }
