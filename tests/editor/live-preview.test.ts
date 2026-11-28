@@ -274,15 +274,15 @@ describe('details widgets', () => {
     decorationList(buildPreviewWidgets(state)).map((range) => state.sliceDoc(range.from, range.to))
   /** Asserts that building widgets after `prefix(n)` finds DETAILS and grows linearly with `n`; parsing is untimed. */
   const expectLinearAfter = (prefix: (n: number) => string, n: number) => {
-    let found: string[] = []
+    const sizes: Record<number, string[]> = {}
     const ratio = growthRatio(
-      (size) => parsedAfter(prefix(size)),
-      (state) => {
-        found = widgetTexts(state)
+      (size) => ({ size, state: parsedAfter(prefix(size)) }),
+      ({ size, state }) => {
+        sizes[size] = widgetTexts(state)
       },
       n,
     )
-    expect(found).toEqual([DETAILS])
+    expect(sizes).toEqual({ [n]: [DETAILS], [4 * n]: [DETAILS] })
     // Linear growth gives about 4 for the 4x input, quadratic about 16.
     expect(ratio).toBeLessThan(8)
   }
