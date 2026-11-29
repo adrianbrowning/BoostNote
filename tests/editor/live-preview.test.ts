@@ -720,3 +720,11 @@ describe('inline HTML widgets', () => {
     expect(ratio).toBeLessThan(8)
   })
 })
+
+describe('revealed inline HTML spans', () => {
+  it('hides no marker and builds no widget inside a span the cursor touches', () => {
+    expect(hidden('‸<kbd>**Ctrl**</kbd> now')).toEqual([])
+    expect(hidden('<kbd>**Ctrl**</kbd>‸ now')).toEqual([])
+    expect(widgets('‸<span>$x$ ![a](b.png)</span> now')).toEqual([])
+  })
+})

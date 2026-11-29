@@ -129,9 +129,12 @@ export function buildPreviewWidgets(state: EditorState): DecorationSet {
   let next = 0
   /** End of the last details construct entered: nodes before it are under its widget or its revealed source. */
   let widgetEnd = -1
-  /** The inline HTML spans rendered as widgets, in document order; nodes inside one are under its widget. */
-  const rendered: InlineSpan[] = []
-  /** Index of the first rendered span that does not end at or before the current node. */
+  /**
+   * The inline HTML spans of the blocks entered, in document order: nodes inside one are under its widget or, while
+   * the selection touches it, its exact source.
+   */
+  const covered: InlineSpan[] = []
+  /** Index of the first covered span that does not end at or before the current node. */
   let nextSpan = 0
 
   syntaxTree(state).iterate({
@@ -153,14 +156,14 @@ export function buildPreviewWidgets(state: EditorState): DecorationSet {
         }
         return false
       }
-      while ((rendered[nextSpan]?.to ?? Infinity) <= node.from) nextSpan++
-      if (node.from >= (rendered[nextSpan]?.from ?? Infinity)) return false
+      while ((covered[nextSpan]?.to ?? Infinity) <= node.from) nextSpan++
+      if (node.from >= (covered[nextSpan]?.from ?? Infinity)) return false
       if (INLINE_HTML_PARENTS[node.name] && node.parent?.name === 'Document') {
         for (const span of inlineHtmlSpans(state, node)) {
+          covered.push(span)
           if (selectionTouches(state, span.from, span.to)) continue
           const widget = new InlineHtmlWidget(doc.sliceString(span.from, span.to), host.resolveAssetUrl)
           decorations.push(Decoration.replace({ widget }).range(span.from, span.to))
-          rendered.push(span)
         }
         return undefined
       }
@@ -235,6 +238,15 @@ export function buildPreviewWidgets(state: EditorState): DecorationSet {
   })
 
   return Decoration.set(decorations, true)
+}
+
+/**
+ * The inline HTML spans of `node` that the selection touches, whose exact source shows, when `node` is a top-level
+ * paragraph or heading; otherwise none.
+ */
+export function revealedInlineSpans(state: EditorState, node: SyntaxNode): InlineSpan[] {
+  if (!INLINE_HTML_PARENTS[node.name] || node.parent?.name !== 'Document') return []
+  return inlineHtmlSpans(state, node).filter((span) => selectionTouches(state, span.from, span.to))
 }
 
 /** Top-level blocks whose inline HTML renders: paragraphs and headings. */

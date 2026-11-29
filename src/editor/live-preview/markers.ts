@@ -3,7 +3,7 @@ import type { EditorState, Range } from '@codemirror/state'
 import { Decoration, type DecorationSet, type EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view'
 import type { SyntaxNode } from '@lezer/common'
 
-import { type DetailsConstruct, revealedConstructs } from './blocks.ts'
+import { type DetailsConstruct, revealedConstructs, revealedInlineSpans } from './blocks.ts'
 import { editorFocused, selectionTouches } from './selection.ts'
 import { BulletWidget } from './widgets.ts'
 
@@ -54,6 +54,9 @@ export function buildMarkerDecorations(
     }
   }
 
+  /** The revealed inline HTML spans of the blocks entered, in order; nothing inside one is hidden or styled. */
+  const revealedSpans: { from: number; to: number }[] = []
+  let nextSpan = 0
   syntaxTree(state).iterate({
     from,
     to,
@@ -61,6 +64,9 @@ export function buildMarkerDecorations(
       const node = ref.node
       const name = node.name
       if (revealed.some((construct) => node.from >= construct.from && node.to <= construct.to)) return false
+      while ((revealedSpans[nextSpan]?.to ?? Infinity) <= node.from) nextSpan++
+      if (node.from >= (revealedSpans[nextSpan]?.from ?? Infinity)) return false
+      revealedSpans.push(...revealedInlineSpans(state, node))
 
       const heading = HEADING_LEVEL.exec(name)
       if (heading) {
