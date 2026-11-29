@@ -12,6 +12,7 @@ import {
   CheckboxWidget,
   DetailsWidget,
   ImageWidget,
+  InlineHtmlWidget,
   MathWidget,
   MermaidWidget,
   TableWidget,
@@ -659,5 +660,63 @@ describe('unfocused editor', () => {
       view.destroy()
       parent.remove()
     }
+  })
+})
+
+describe('inline HTML widgets', () => {
+  const inline = (doc: string, extensions: Extension = []) =>
+    widgets(doc, extensions).map(({ widget, block, text }) => ({
+      inline: widget instanceof InlineHtmlWidget,
+      block,
+      text,
+    }))
+
+  it('renders an allow-listed tag pair in a paragraph as one inline widget over exactly the tags', () => {
+    expect(inline('Press <kbd>Ctrl</kbd> now\n\n‸')).toEqual([{ inline: true, block: false, text: '<kbd>Ctrl</kbd>' }])
+    expect(inline('H<sub>2</sub>O\n\n‸')).toEqual([{ inline: true, block: false, text: '<sub>2</sub>' }])
+    expect(inline('a<br>b\n\n‸')).toEqual([{ inline: true, block: false, text: '<br>' }])
+    expect(inline('# A <kbd>K</kbd>\n\n‸')).toEqual([{ inline: true, block: false, text: '<kbd>K</kbd>' }])
+  })
+
+  it('keeps the outermost span when allow-listed tags nest', () => {
+    expect(inline('x <b>a <i>b</i> c</b> y\n\n‸')).toEqual([
+      { inline: true, block: false, text: '<b>a <i>b</i> c</b>' },
+    ])
+  })
+
+  it('shows the source while the selection touches the span', () => {
+    const doc = 'Press <kbd>Ctrl</kbd> now'
+    const from = doc.indexOf('<kbd>')
+    const to = doc.indexOf(' now')
+    for (const pos of [from, from + 3, to]) {
+      expect(inline(`${doc.slice(0, pos)}‸${doc.slice(pos)}`), `cursor at ${pos}`).toEqual([])
+    }
+    expect(inline('Pr«ess <kb»d>Ctrl</kbd> now')).toEqual([])
+  })
+
+  it('keeps disallowed, unmatched and comment HTML as source', () => {
+    for (const doc of ['<script>x</script>', '<blink>x</blink>', '<kbd>Ctrl', '<!-- c -->']) {
+      expect(inline(`Text ${doc} more\n\n‸`), doc).toEqual([])
+    }
+  })
+
+  it('keeps inline HTML in a blockquote or list item as source', () => {
+    expect(inline('> a <kbd>K</kbd>\n\n‸')).toEqual([])
+    expect(inline('- a <kbd>K</kbd>\n\n‸')).toEqual([])
+  })
+
+  it('renders the span under the cursor while the editor is unfocused', () => {
+    expect(inline('Press <kbd>Ct‸rl</kbd> now', editorFocusTracking)).toEqual([
+      { inline: true, block: false, text: '<kbd>Ctrl</kbd>' },
+    ])
+  })
+
+  it('finds inline HTML spans in linear time', () => {
+    const ratio = growthRatio(
+      (n) => markdownState(`${'a <b>x</b> <i>y '.repeat(n)}\n\n‸`),
+      (state) => buildPreviewWidgets(state),
+      500,
+    )
+    expect(ratio).toBeLessThan(8)
   })
 })

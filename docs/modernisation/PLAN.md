@@ -181,6 +181,18 @@ returns `{ view, setDoc(doc, { preserveSelection }), setReadOnly, setTheme, focu
   the editor. Mod-click on a link (in the summary too) goes through `onOpenLink`; a plain click on a link does
   not navigate.
   `tests/e2e/live-preview-html.spec.ts` runs the sanitizer parity corpus in Chromium against sanitize-html.
+- **Inline HTML widget.** In a top-level paragraph or heading, `inlineHtmlSpans` (`live-preview/blocks.ts`)
+  finds the spans an `InlineHtmlWidget` replaces, with these rules and no others; other inline HTML stays source,
+  which is safe. Only the block's own `HTMLTag` children count (a tag inside emphasis or a link is source). An
+  allow-listed void tag (`br`, `img`, `wbr`) is a span on its own; an opening tag on `HTML_POLICY.allowedTags`
+  and the next closing tag of the same name form a span, and a second opening tag of that name before it
+  replaces the first. An unmatched opening tag, a tag off the allow-list (`<script>`, `<blink>`), a comment and
+  inline HTML in a blockquote or list item stay source. Only the outermost span renders; one that partly
+  overlaps an earlier one stays source. One pass over the block's children, linear in its length. The widget
+  is `renderMarkdownFragment` with `inline: true` (markdown-it `renderInline`) of the span's source, with
+  relative images through `resolveAssetUrl` and `idPrefix: 'user-content-'`, in a `cm-lp-rendered` span, so a
+  plain click on a link in it does not navigate. While the selection touches the span its exact source shows;
+  a click on it puts the cursor there. An unfocused editor renders it under the cursor too.
 - **Syntax.** GFM via `@lezer/markdown` plus a small math extension (`syntax/math.ts`); `$5 and $6`
   stays text. Fenced code highlights with `@codemirror/language-data`, loaded on first use.
 - **Mermaid** is imported on first diagram (`render/mermaid.ts`), `securityLevel: 'strict'`, theme

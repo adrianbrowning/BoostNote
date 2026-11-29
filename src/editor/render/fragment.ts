@@ -9,6 +9,8 @@ export interface FragmentOptions {
   resolveAssetUrl(path: string): string
   /** Prefix for every kept id and `#…` link (see `SanitizeHooks.idPrefix`); unset, ids stay as written. */
   idPrefix?: string
+  /** Render `source` as inline content (markdown-it `renderInline`): no paragraph or other block around it. */
+  inline?: boolean
 }
 
 /** Per-render state handed to the markdown-it rules through `env`. */
@@ -51,11 +53,12 @@ md.renderer.rules.fence = (tokens, index, _options, env) => {
  * without syntax colours, and a ```` ```math ```` fence renders as KaTeX block math, as in the export.
  * Math is rendered with the editor's KaTeX call and inserted after sanitising, through slot tokens
  * carrying a per-render random nonce. A footnote reference renders against the definitions in `source` alone.
+ * With `inline` set, `source` renders as inline content, as markdown-it renders the text of a paragraph.
  */
 export function renderMarkdownFragment(source: string, options: FragmentOptions): DocumentFragment {
   const nonce = [...crypto.getRandomValues(new Uint8Array(6))].map((b) => b.toString(16).padStart(2, '0')).join('')
   const env: FragmentEnv = { math: [], nonce }
-  const fragment = sanitizeHtmlFragment(md.render(source, env), {
+  const fragment = sanitizeHtmlFragment(options.inline ? md.renderInline(source, env) : md.render(source, env), {
     image: options.resolveAssetUrl,
     idPrefix: options.idPrefix,
   })

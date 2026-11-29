@@ -252,6 +252,40 @@ export class DetailsWidget extends WidgetType {
   }
 }
 
+/**
+ * An inline HTML span (an allow-listed tag pair or void tag in a top-level paragraph or heading) rendered with
+ * `renderMarkdownFragment` as inline content. It carries `cm-lp-rendered`, so a plain click on a link in it does
+ * not navigate; the editor sees its events, so a click places the cursor at the span, which shows its source.
+ */
+export class InlineHtmlWidget extends WidgetType {
+  constructor(
+    readonly source: string,
+    readonly resolveAssetUrl: (relPath: string) => string,
+  ) {
+    super()
+  }
+  eq(other: InlineHtmlWidget): boolean {
+    return other.source === this.source && other.resolveAssetUrl === this.resolveAssetUrl
+  }
+  toDOM(view: EditorView): HTMLElement {
+    const wrap = document.createElement('span')
+    wrap.className = 'cm-lp-inline-html cm-lp-rendered'
+    // A note id would otherwise become a `window` property of the app document (`window.boostnote`).
+    wrap.append(
+      renderMarkdownFragment(this.source, {
+        resolveAssetUrl: this.resolveAssetUrl,
+        idPrefix: 'user-content-',
+        inline: true,
+      }),
+    )
+    for (const img of wrap.querySelectorAll('img')) img.addEventListener('load', () => view.requestMeasure())
+    return wrap
+  }
+  ignoreEvent(): boolean {
+    return false
+  }
+}
+
 const mermaidHeights = new Map<string, number>()
 
 export class MermaidWidget extends WidgetType {

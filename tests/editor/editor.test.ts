@@ -731,3 +731,24 @@ describe('nested list continuation', () => {
     expect(next && docWithSelection(next)).toBe('- a\n- ‸')
   })
 })
+
+describe('inline HTML widget', () => {
+  it('renders a kbd span as a kbd element', () => {
+    const { parent } = mount('Press <kbd>Ctrl</kbd> now')
+    expect(parent.querySelector('.cm-lp-inline-html kbd')?.textContent).toBe('Ctrl')
+  })
+
+  it('renders a relative img src through resolveAssetUrl', () => {
+    const { parent } = mount('See <img src="images/a.png" alt="a"> here')
+    expect(parent.querySelector('.cm-lp-inline-html img')?.getAttribute('src')).toBe('asset:images/a.png')
+  })
+
+  it('drops event handler attributes from a rendered span', () => {
+    const { parent } = mount('Click <span onclick="globalThis.pwned=1">x</span> here')
+    const span = parent.querySelector<HTMLElement>('.cm-lp-inline-html span')
+    expect(span?.textContent).toBe('x')
+    expect(span?.hasAttribute('onclick')).toBe(false)
+    span?.click()
+    expect((globalThis as { pwned?: unknown }).pwned).toBeUndefined()
+  })
+})

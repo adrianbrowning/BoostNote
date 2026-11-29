@@ -3,6 +3,7 @@ import { type EditorState, type Range, StateField, type Text } from '@codemirror
 import { Decoration, type DecorationSet, EditorView, type WidgetType } from '@codemirror/view'
 import type { SyntaxNode, SyntaxNodeRef, Tree } from '@lezer/common'
 
+import { HTML_POLICY } from '../../shared/html-policy.ts'
 import { isRelativeLink } from '../../shared/vault-ids.ts'
 import { editorHost, editorTheme } from '../config.ts'
 import { isInlineImage, linkDestination, renderInlineMarkdown } from '../render/inline.ts'
@@ -13,6 +14,7 @@ import {
   DetailsWidget,
   HorizontalRuleWidget,
   ImageWidget,
+  InlineHtmlWidget,
   MathWidget,
   MermaidWidget,
   TableWidget,
@@ -82,8 +84,9 @@ const DETAILS_SCOPES: Record<string, 'element' | 'table'> = {
 }
 
 /**
- * Widgets that replace source: images, task checkboxes, horizontal rules, tables, math, mermaid and top-level
- * `<details>` constructs. Each one shows its source again while the selection touches it. Block widgets span
+ * Widgets that replace source: images, task checkboxes, horizontal rules, tables, math, mermaid, top-level
+ * `<details>` constructs and inline HTML spans (`inlineHtmlSpans`). Each one shows its source again while the
+ * selection touches it. Block widgets span
  * whole lines, so they must come from a state field rather than a view plugin.
  */
 export const previewWidgets = StateField.define<DecorationSet>({
@@ -126,6 +129,10 @@ export function buildPreviewWidgets(state: EditorState): DecorationSet {
   let next = 0
   /** End of the last details construct entered: nodes before it are under its widget or its revealed source. */
   let widgetEnd = -1
+  /** The inline HTML spans rendered as widgets, in document order; nodes inside one are under its widget. */
+  const rendered: InlineSpan[] = []
+  /** Index of the first rendered span that does not end at or before the current node. */
+  let nextSpan = 0
 
   syntaxTree(state).iterate({
     enter(ref) {
@@ -145,6 +152,17 @@ export function buildPreviewWidgets(state: EditorState): DecorationSet {
           )
         }
         return false
+      }
+      while ((rendered[nextSpan]?.to ?? Infinity) <= node.from) nextSpan++
+      if (node.from >= (rendered[nextSpan]?.from ?? Infinity)) return false
+      if (INLINE_HTML_PARENTS[node.name] && node.parent?.name === 'Document') {
+        for (const span of inlineHtmlSpans(state, node)) {
+          if (selectionTouches(state, span.from, span.to)) continue
+          const widget = new InlineHtmlWidget(doc.sliceString(span.from, span.to), host.resolveAssetUrl)
+          decorations.push(Decoration.replace({ widget }).range(span.from, span.to))
+          rendered.push(span)
+        }
+        return undefined
       }
       switch (node.name) {
         case 'HTMLBlock':
@@ -217,6 +235,73 @@ export function buildPreviewWidgets(state: EditorState): DecorationSet {
   })
 
   return Decoration.set(decorations, true)
+}
+
+/** Top-level blocks whose inline HTML renders: paragraphs and headings. */
+const INLINE_HTML_PARENTS: Record<string, true> = {
+  Paragraph: true,
+  ATXHeading1: true,
+  ATXHeading2: true,
+  ATXHeading3: true,
+  ATXHeading4: true,
+  ATXHeading5: true,
+  ATXHeading6: true,
+  SetextHeading1: true,
+  SetextHeading2: true,
+}
+/** Tags of `HTML_POLICY` that an inline span may open; a Set, as the key is a tag name from note text. */
+const INLINE_TAGS = new Set(HTML_POLICY.allowedTags)
+/** Allow-listed void tags, each a span on its own. */
+const VOID_TAGS = new Set(['br', 'img', 'wbr'].filter((tag) => INLINE_TAGS.has(tag)))
+
+/** An inline HTML span in the document: from the `<` of its opening tag to the `>` of its closing one. */
+interface InlineSpan {
+  from: number
+  to: number
+}
+
+/**
+ * The inline HTML spans of `block` (a top-level paragraph or heading), outermost only, in document order. The
+ * rules, all that it follows; other inline HTML stays source, which is safe:
+ *
+ * - Only the block's own `HTMLTag` children count: a tag inside emphasis, a link or other inline markup is source.
+ * - An allow-listed void tag (`br`, `img`, `wbr`) is a span on its own.
+ * - An allow-listed opening tag and the next closing tag of the same name form a span; a second opening tag of
+ *   that name before it replaces the first, which stays source. An opening tag with no closing tag stays source.
+ * - A span inside a later one is dropped for it; a span that partly overlaps an earlier one is dropped.
+ * - Comments and tags not on `HTML_POLICY.allowedTags` (`<script>`, `<blink>`) are never part of a span's tags.
+ *
+ * One pass over the children: each opening tag is held and each span pushed and popped once.
+ */
+function inlineHtmlSpans(state: EditorState, block: SyntaxNode): InlineSpan[] {
+  const spans: InlineSpan[] = []
+  /** The latest unmatched allow-listed opening tag of each name. */
+  const open = new Map<string, number>()
+  const cursor = block.cursor()
+  if (!cursor.firstChild()) return spans
+  do {
+    if (cursor.name !== 'HTMLTag') continue
+    const tag = /^<(\/?)([a-z][a-z0-9-]*)/i.exec(state.sliceDoc(cursor.from, Math.min(cursor.to, cursor.from + 40)))
+    const name = tag?.[2]?.toLowerCase()
+    if (!tag || !name || !INLINE_TAGS.has(name)) continue
+    let span: InlineSpan
+    if (VOID_TAGS.has(name)) {
+      if (tag[1]) continue
+      span = { from: cursor.from, to: cursor.to }
+    } else if (!tag[1]) {
+      open.set(name, cursor.from)
+      continue
+    } else {
+      const from = open.get(name)
+      if (from === undefined) continue
+      open.delete(name)
+      span = { from, to: cursor.to }
+    }
+    while ((spans.at(-1)?.from ?? -1) >= span.from) spans.pop()
+    if ((spans.at(-1)?.to ?? -1) > span.from) continue
+    spans.push(span)
+  } while (cursor.nextSibling())
+  return spans
 }
 
 /** A top-level details construct: its full lines, from the `<details>` line start to the `</details>` line end. */
