@@ -187,6 +187,16 @@ const baseTheme = EditorView.baseTheme({
   '.cm-lp-table code': { fontFamily: MONO, fontSize: '0.88em' },
   // Every widget that renders note HTML (`cm-lp-rendered`) colours its links.
   '.cm-lp-rendered a': { color: 'var(--lp-link)' },
+  '.cm-lp-inline-html kbd': {
+    fontFamily: MONO,
+    fontSize: '0.85em',
+    padding: '0 0.35em',
+    border: '1px solid var(--lp-border)',
+    borderBottomWidth: '2px',
+    borderRadius: '4px',
+    backgroundColor: 'var(--lp-code-bg)',
+  },
+  '.cm-lp-inline-html code': { fontFamily: MONO, fontSize: '0.88em' },
   // The rendered HTML holds markdown-it's line breaks between and inside blocks, which `.cm-content`'s
   // preserved white-space would show; a `<pre>` keeps its own.
   '.cm-lp-details': { padding: '0.25em 0', whiteSpace: 'normal' },

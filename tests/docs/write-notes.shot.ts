@@ -86,6 +86,22 @@ test('a Mermaid diagram and highlighted code in the Markdown tour', async ({ doc
   await docsApp.shot('write-notes-diagram')
 })
 
+test('HTML in the Markdown tour: inline keys and an open details section', async ({ docsApp }) => {
+  const { page } = docsApp
+  await page.locator('[data-note="Markdown tour.md"]').click()
+  await expect(page.locator('[data-note-title]')).toHaveText('Markdown tour')
+  const details = page.locator('[data-editor] .cm-lp-details')
+  const scroller = page.locator('[data-editor] .cm-scroller')
+  // The cursor stays at the top of the note, outside the HTML, so its widgets render.
+  await expect(async () => {
+    await scroller.evaluate((element) => element.scrollTo(0, element.scrollHeight))
+    await expect(details.getByText('Packing list', { exact: true })).toBeVisible({ timeout: 500 })
+  }).toPass({ timeout: 20_000 })
+  await expect(page.locator('[data-editor] .cm-lp-inline-html kbd').first()).toBeVisible()
+  await details.evaluate((element) => element.scrollIntoView({ block: 'end' }))
+  await docsApp.shot('write-notes-html')
+})
+
 test('the conflict bar after another app changed the open note', async ({ docsApp }) => {
   const { page, vault } = docsApp
   await page.locator('[data-note="Personal/Ideas.md"]').click()
