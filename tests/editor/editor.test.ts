@@ -757,6 +757,7 @@ describe('inline HTML widget', () => {
     const end = editor.view.state.doc.length
     editor.view.dispatch({ changes: { from: end, insert: '\n\n[<b>https://x.dev/a</b>]: https://q' } })
     expect(links()).toEqual([])
+    expect(parent.querySelector('.cm-lp-inline-html b')?.textContent).toBe('https://x.dev/a')
   })
 
   /** The bold text and link targets of the first inline HTML widget of `doc` in a mounted editor. */

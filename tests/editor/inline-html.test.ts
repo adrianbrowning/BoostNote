@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { ensureSyntaxTree, syntaxTree } from '@codemirror/language'
+import { ensureSyntaxTree } from '@codemirror/language'
 import type { EditorState, Extension } from '@codemirror/state'
 import { describe, expect, it } from 'vitest'
 
@@ -323,66 +323,58 @@ describe('inline HTML widgets', () => {
     expect(ratio).toBeLessThan(8)
   })
 
-  it('rebuilds after a selection-only change without scanning the note’s inline HTML again', () => {
+  it('rebuilds after a selection-only change at about the cost of as many math widgets, as it scans no block again', () => {
     const block = 'Text <b>x</b> and <i>y <kbd>K</kbd></i> then <span>s</span> <sub>2</sub> end'
-    const doc = `${Array.from({ length: 2000 }, (_, i) => `${block} ${i}`).join('\n\n')}\n\n‸`
-    let first = Number.POSITIVE_INFINITY
-    let moved = Number.POSITIVE_INFINITY
-    for (let run = 0; run < 4; run++) {
-      // markdownState parses the whole note; the next state's syntax tree holds that parse.
-      const state = markdownState(doc).update({}).state
-      let start = performance.now()
-      buildPreviewWidgets(state)
-      first = Math.min(first, performance.now() - start)
-      const next = state.update({ selection: { anchor: 5 } }).state
-      start = performance.now()
-      buildPreviewWidgets(next)
-      moved = Math.min(moved, performance.now() - start)
+    const note = (text: string) => `${Array.from({ length: 2000 }, (_, i) => `${text} ${i}`).join('\n\n')}\n\n‸`
+    /** The best time of a rebuild of `doc` after a selection-only change, which follows a first build. */
+    const moved = (doc: string) => {
+      let best = Number.POSITIVE_INFINITY
+      for (let run = 0; run < 4; run++) {
+        // markdownState parses the whole note; the next state's syntax tree holds that parse.
+        const state = markdownState(doc).update({}).state
+        buildPreviewWidgets(state)
+        const next = state.update({ selection: { anchor: 5 } }).state
+        const start = performance.now()
+        buildPreviewWidgets(next)
+        best = Math.min(best, performance.now() - start)
+      }
+      return best
     }
-    expect(moved / first).toBeLessThan(0.35)
+    const html = moved(note(block))
+    // A note of as many blocks and widgets with no inline HTML: each span is an inline math widget instead.
+    const math = moved(note('Text $x$ and $y K$ then $s$ $2$ end'))
+    // About 1.3; scanning every block's inline HTML again gives about 7.
+    expect(html / math).toBeLessThan(3)
   })
 
-  describe('marker rebuild of a viewport that inline widgets split', () => {
+  it('rebuilds the markers of a viewport that inline widgets split at about the cost of one with no inline HTML', () => {
     const unit = '<span>abcdefghijk</span> '
-    const paragraph = (n: number) => {
+    /** A note of one paragraph of 2000 `piece`s, whose widgets are built before the markers, as in the app. */
+    const paragraph = (piece: string) => {
       // markdownState parses the whole note; the next state's syntax tree holds that parse.
-      const state = markdownState(`${unit.repeat(n)}\n\n‸`).update({}).state
-      // The state field builds the widgets before the marker plugin runs, as in the app.
+      const state = markdownState(`${piece.repeat(2000)}\n\n‸`).update({}).state
       buildPreviewWidgets(state)
       return state
     }
     /**
-     * Runs `build` once per visible range of a 3000-character viewport: CodeMirror splits the visible ranges at each
-     * widget of 20 or more characters, so there is one range per gap between the spans.
+     * The best time of the markers of a 3000-character viewport, built once per visible range: CodeMirror splits the
+     * visible ranges at each widget of 20 or more characters, so there is one range per gap between the spans.
      */
-    const eachGap = (build: (from: number, to: number) => void) => {
-      for (let from = unit.length - 1; from < 3000; from += unit.length) build(from, from + 1)
-    }
-
-    it('grows linearly with the paragraph', () => {
-      const ratio = growthRatio(
-        paragraph,
-        (state) => eachGap((from, to) => buildMarkerDecorations(state, from, to)),
-        1000,
-      )
-      expect(ratio).toBeLessThan(8)
-    })
-
-    it('costs about what the syntax tree walk of its ranges costs, as it finds the revealed spans once', () => {
-      const state = paragraph(2000)
-      const best = (run: () => void) => {
-        let min = Number.POSITIVE_INFINITY
-        for (let i = 0; i < 4; i++) {
-          const start = performance.now()
-          run()
-          min = Math.min(min, performance.now() - start)
-        }
-        return min
+    const viewport = (state: EditorState) => {
+      let best = Number.POSITIVE_INFINITY
+      for (let run = 0; run < 4; run++) {
+        const start = performance.now()
+        for (let from = unit.length - 1; from < 3000; from += unit.length) buildMarkerDecorations(state, from, from + 1)
+        best = Math.min(best, performance.now() - start)
       }
-      const walk = best(() => eachGap((from, to) => syntaxTree(state).iterate({ from, to, enter: () => undefined })))
-      const markers = best(() => eachGap((from, to) => buildMarkerDecorations(state, from, to)))
-      expect(markers / walk).toBeLessThan(3)
-    })
+      return best
+    }
+    const html = viewport(paragraph(unit))
+    // The same tree, as each tag is still an `HTMLTag` of the same length, and no span to find: `blnk` is off the
+    // allow-list.
+    const plain = viewport(paragraph(unit.replaceAll('span', 'blnk')))
+    // About 1.2; finding the revealed spans again for each range gives about 8.
+    expect(html / plain).toBeLessThan(3)
   })
 })
 

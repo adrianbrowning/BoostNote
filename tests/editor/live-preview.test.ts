@@ -528,6 +528,16 @@ describe('details widgets', () => {
     ).toEqual([])
   })
 
+  it('builds no inline HTML widget inside a details construct, shown or revealed', () => {
+    const doc = '<details>\n<summary>S</summary>\n\nPress <kbd>K</kbd>\n\n</details>'
+    const shown = widgets(`${doc}\n\nafter‸`)
+    expect(shown).toHaveLength(1)
+    expect(shown[0]).toMatchObject({ block: true, text: doc })
+    expect(shown[0]?.widget).toBeInstanceOf(DetailsWidget)
+    // The cursor reveals the construct's exact source, the kbd tags included.
+    expect(widgets(`${doc.replace('Press', 'Pre‸ss')}\n\nafter`)).toEqual([])
+  })
+
   it('renders two separate constructs as two widgets and reveals only the one the cursor is in', () => {
     const second = DETAILS.replace('More', 'Less')
     const doc = `${DETAILS}\n\nmiddle\n\n${second}\n\nafter`
