@@ -324,11 +324,20 @@ interface BlockReading {
   spans: Map<string, SpanRendering | undefined>
 }
 
-/** The definitions of each document as markdown-it reads them, with a key that is equal for equal definitions. */
-const definitionsByDoc = new WeakMap<Text, { definitions: NoteDefinitions; key: string }>()
+/** A note's definitions (`readDefinitions`) with a key that is equal for equal definitions. */
+export interface KeyedDefinitions {
+  definitions: NoteDefinitions
+  key: string
+}
 
-/** The link reference and footnote definitions of the document (`readDefinitions`), read once per document. */
-function noteDefinitions(state: EditorState): { definitions: NoteDefinitions; key: string } {
+/** The definitions of each document as markdown-it reads them. */
+const definitionsByDoc = new WeakMap<Text, KeyedDefinitions>()
+
+/**
+ * The link reference and footnote definitions of the document (`readDefinitions`), read once per document and shared
+ * by the inline HTML spans and the HTML block widgets.
+ */
+export function noteDefinitions(state: EditorState): KeyedDefinitions {
   let note = definitionsByDoc.get(state.doc)
   if (!note) {
     const definitions = readDefinitions(state.doc.toString())

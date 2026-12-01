@@ -6,6 +6,7 @@ import { isModClick, modClickLink } from '../links.ts'
 import { type FragmentOptions, renderMarkdownFragment } from '../render/fragment.ts'
 import { renderMath } from '../render/math.ts'
 import { cachedMermaid, type MermaidResult, mermaidNodes, renderMermaid } from '../render/mermaid.ts'
+import type { KeyedDefinitions } from './inline-html.ts'
 import { setEditorFocused } from './selection.ts'
 
 /** `•` in place of a `-`/`*`/`+` bullet when the cursor is elsewhere. */
@@ -192,7 +193,9 @@ const ARROW_KEYS: Record<string, true> = { ArrowUp: true, ArrowDown: true, Arrow
 
 /**
  * A top-level HTML construct (`htmlConstructs`: a `<div>`, `<p>`, raw `<table>`, block `<img>`, `<details>` and the
- * other allow-listed elements) rendered with `renderMarkdownFragment`. A click in the widget outside a summary, or
+ * other allow-listed elements) rendered with `renderMarkdownFragment` and the note's definitions (`noteDefinitions`),
+ * so a reference link or image in it whose definition is elsewhere in the note renders as in the export; the widget
+ * renders again when those definitions change. A click in the widget outside a summary, or
  * an arrow key on any focused element in it, puts the cursor at the construct's start, which shows its source.
  * Toggling a `<details>` in it is view-only: a click on a summary, or Enter or Space on a focused one, opens or
  * closes its disclosure in the widget DOM and never edits the document or moves the cursor; a click on a summary
@@ -207,15 +210,19 @@ export class HtmlBlockWidget extends WidgetType {
   constructor(
     readonly source: string,
     readonly resolveAssetUrl: (relPath: string) => string,
+    readonly note: KeyedDefinitions,
   ) {
     super()
   }
   eq(other: HtmlBlockWidget): boolean {
-    return other.source === this.source && other.resolveAssetUrl === this.resolveAssetUrl
+    return (
+      other.source === this.source && other.resolveAssetUrl === this.resolveAssetUrl && other.note.key === this.note.key
+    )
   }
   toDOM(view: EditorView): HTMLElement {
     const wrap = renderNoteHtml(view, 'div', 'cm-lp-html-block', this.source, {
       resolveAssetUrl: this.resolveAssetUrl,
+      definitions: this.note.definitions,
     })
     const showSource = () => {
       view.dispatch({

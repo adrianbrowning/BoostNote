@@ -17,6 +17,12 @@ export interface FragmentOptions {
    * as in the export.
    */
   linkify?: boolean
+  /**
+   * The note's definitions (`readDefinitions`), so a reference link or image in `source` whose definition is
+   * elsewhere in the note renders as in the export. Only the link references are read: a footnote reference still
+   * renders against the definitions in `source` alone. Unset, `source` renders with its own definitions only.
+   */
+  definitions?: NoteDefinitions
 }
 
 /** Per-render state handed to the markdown-it rules through `env`. */
@@ -81,7 +87,8 @@ const unlinkified = createFragmentMarkdownIt(false)
  * fenced code other than ```` ```math ```` (mermaid included) stays escaped text in `<pre class="code-block">`
  * without syntax colours, and a ```` ```math ```` fence renders as KaTeX block math, as in the export.
  * Math is rendered with the editor's KaTeX call and inserted after sanitising, through slot tokens
- * carrying a per-render random nonce. A footnote reference renders against the definitions in `source` alone.
+ * carrying a per-render random nonce. A reference link or image renders against `definitions` (the note's) and the
+ * definitions in `source`; a footnote reference renders against the definitions in `source` alone.
  * With `inline` set, `source` renders as inline content, as markdown-it renders the text of a paragraph, and an
  * inline footnote (`^[…]`) as its reference alone, with no footnotes section; with `linkify: false`, it renders
  * with linkify off, as markdown-it renders text inside a link.
@@ -89,6 +96,8 @@ const unlinkified = createFragmentMarkdownIt(false)
 export function renderMarkdownFragment(source: string, options: FragmentOptions): DocumentFragment {
   const nonce = [...crypto.getRandomValues(new Uint8Array(6))].map((b) => b.toString(16).padStart(2, '0')).join('')
   const env: FragmentEnv = { math: [], nonce }
+  // A copy, as markdown-it adds the definitions it reads in `source` to `env.references`.
+  if (options.definitions) env.references = { ...options.definitions.references }
   const md = options.linkify === false ? unlinkified : linkified
   // In inline mode only the inline token renders: the footnote plugin appends a footnotes section after it for an
   // inline footnote (`^[…]`), which would show inside the line.

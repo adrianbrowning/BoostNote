@@ -200,4 +200,26 @@ describe('HTML block widget in a mounted editor', () => {
     expect(parent.querySelector('.cm-lp-html-block table td')?.textContent).toBe('x')
     expect(parent.querySelector('.cm-lp-html-block img')?.getAttribute('src')).toBe('asset:images/a.png')
   })
+
+  it('renders a reference link with the note’s definition, and again when the definition changes', () => {
+    const doc = '<div>\n\n[label][r]\n\n</div>\n\n[r]: https://example.com'
+    const mounted = mountEditor(doc)
+    editor = mounted.editor
+    const link = () => mounted.parent.querySelector('.cm-lp-html-block a')
+    expect(link()?.getAttribute('href')).toBe('https://example.com')
+    expect(link()?.textContent).toBe('label')
+    const at = doc.indexOf('example')
+    editor.view.dispatch({ changes: { from: at, to: at + 'example'.length, insert: 'example.org' } })
+    expect(link()?.getAttribute('href')).toBe('https://example.org.com')
+  })
+
+  it('renders a linked reference image with the note’s definitions', () => {
+    const doc =
+      '<div align="center">\n\n[![build][badge]][ci]\n\n</div>\n\n[badge]: images/b.png\n[ci]: https://ci.example'
+    const mounted = mountEditor(doc, { resolveAssetUrl: (relPath) => `asset:${relPath}` })
+    editor = mounted.editor
+    const link = mounted.parent.querySelector('.cm-lp-html-block a')
+    expect(link?.getAttribute('href')).toBe('https://ci.example')
+    expect(link?.querySelector('img')?.getAttribute('src')).toBe('asset:images/b.png')
+  })
 })
