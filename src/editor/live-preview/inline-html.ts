@@ -9,9 +9,10 @@ import { perState, perTree } from './memo.ts'
 import { selectionTouches } from './selection.ts'
 
 /**
- * The inline HTML spans of the note's top-level paragraphs and headings, in document order (`blockInlineSpans`).
- * They depend only on the document and its syntax tree, so they are kept per tree (`perTree`): a selection-only
- * transaction, or the marker plugin after the state field, gets them without a new scan.
+ * The inline HTML spans of the note's top-level paragraphs and headings, in document order (`blockInlineSpans`). A
+ * block whose source holds no `<` holds no tag, so it is skipped without a walk of its inline tree. The spans depend
+ * only on the document and its syntax tree, so they are kept per tree (`perTree`): a selection-only transaction, or
+ * the marker plugin after the state field, gets them without a new scan.
  */
 export const inlineHtmlSpans: (state: EditorState) => readonly InlineSpan[] = perTree((state) => {
   const spans: InlineSpan[] = []
@@ -20,7 +21,7 @@ export const inlineHtmlSpans: (state: EditorState) => readonly InlineSpan[] = pe
   const cursor = syntaxTree(state).cursor()
   if (cursor.firstChild()) {
     do {
-      if (INLINE_HTML_PARENTS[cursor.name]) {
+      if (INLINE_HTML_PARENTS[cursor.name] && state.doc.sliceString(cursor.from, cursor.to).includes('<')) {
         for (const span of blockInlineSpans(state, cursor.node, readings)) spans.push(span)
       }
     } while (cursor.nextSibling())
