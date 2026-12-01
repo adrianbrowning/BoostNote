@@ -3,6 +3,8 @@ import { EditorSelection, EditorState, type Extension, type Range, type StateCom
 import type { Decoration, DecorationSet } from '@codemirror/view'
 
 import { markdownSupport } from '../../src/editor/language.ts'
+import { buildPreviewWidgets } from '../../src/editor/live-preview/blocks.ts'
+import { buildMarkerDecorations } from '../../src/editor/live-preview/markers.ts'
 
 /**
  * A markdown state. In `doc`, `‸` marks the cursor and `«…»` a selection (default: cursor at the end).
@@ -19,6 +21,22 @@ export function markdownState(docWithCursor: string, extensions: Extension = [])
   })
   ensureSyntaxTree(state, state.doc.length, 5000)
   return state
+}
+
+/** The source texts that `buildMarkerDecorations` hides in `doc` (see `markdownState`). */
+export function hidden(doc: string): string[] {
+  const state = markdownState(doc)
+  return hiddenTexts(state, buildMarkerDecorations(state))
+}
+
+/** The widgets `buildPreviewWidgets` builds for `doc` (see `markdownState`): each widget, block or not, and its source. */
+export function widgets(doc: string, extensions: Extension = []): { widget: unknown; block: boolean; text: string }[] {
+  const state = markdownState(doc, extensions)
+  return decorationList(buildPreviewWidgets(state)).map((range) => ({
+    widget: range.value.spec.widget as unknown,
+    block: range.value.spec.block === true,
+    text: state.sliceDoc(range.from, range.to),
+  }))
 }
 
 /** The document with `‸` at the main cursor, or `«…»` around a non-empty main selection. */
