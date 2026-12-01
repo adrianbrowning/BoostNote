@@ -326,7 +326,8 @@ interface OpenTags {
  *   a pair inside one that stays source stays source too. markdown-it reads the block's inline source once with
  *   the note's link reference and footnote definitions (`readBlock`); there it must read both tags of the pair as
  *   HTML, read every piece of HTML in the pair at a tag of lezer's tree and none in an image label, read no
- *   footnote reference in the pair, and read the pair's tokens as it reads the pair's source alone, with linkify
+ *   footnote reference in the pair (also in an image label), and read the pair's tokens as it reads the pair's
+ *   source alone, with linkify
  *   on or else off. So a pair stays source inside a footnote reference label (markdown-it reads no HTML there),
  *   when it holds a reference link (it needs the note's definitions) or any footnote reference (a `[^label]`
  *   reference or an inline `^[…]` footnote, which markdown-it numbers across the note), and when markdown-it
@@ -500,9 +501,10 @@ function readBlock(state: EditorState, source: string): BlockReading {
  * Whether `pair` renders with linkify on (`true`) or off (`false`), or `undefined` when it stays source. In the
  * block's `reading`, both its tags must be `html_inline` tokens at their places, every `html_inline` token between
  * them must start at one of lezer's `tags`, no image between them may hold an `html_inline` token (tags in an
- * image never pair), no `footnote_ref` token may lie between them (a reference or inline `^[…]` footnote, which
- * markdown-it numbers across the note), and the tokens from its first tag to its last must be those markdown-it
- * reads from the pair's source alone, as the widget renders it: with linkify on, or else with linkify off.
+ * image never pair), no `footnote_ref` token may lie between them, also in an image label (a reference or an
+ * inline `^[…]` footnote, which markdown-it numbers across the note), and the tokens from its first tag to its
+ * last must be those markdown-it reads from the pair's source alone, as the widget renders it: with linkify on,
+ * or else with linkify off.
  */
 function spanLinkify(reading: BlockReading, source: InlineSource, pair: TagPair, tags: Set<number>) {
   const from = pair.from - source.from
@@ -520,7 +522,7 @@ function spanLinkify(reading: BlockReading, source: InlineSource, pair: TagPair,
       (token) =>
         token.type === 'footnote_ref' ||
         (token.type === 'html_inline' && !tags.has(source.from + (token.meta?.from as number))) ||
-        holdsHtml(token.children ?? []),
+        holdsHtmlOrFootnote(token.children ?? []),
     )
     if (!kept) {
       const text = source.text.slice(from, to)
@@ -531,9 +533,12 @@ function spanLinkify(reading: BlockReading, source: InlineSource, pair: TagPair,
   return result
 }
 
-/** Whether `tokens` or the tokens inside them (an image's label) hold an `html_inline` token. */
-function holdsHtml(tokens: Token[]): boolean {
-  return tokens.some((token) => token.type === 'html_inline' || holdsHtml(token.children ?? []))
+/** Whether `tokens` or the tokens inside them (an image's label) hold an `html_inline` or `footnote_ref` token. */
+function holdsHtmlOrFootnote(tokens: Token[]): boolean {
+  return tokens.some(
+    (token) =>
+      token.type === 'html_inline' || token.type === 'footnote_ref' || holdsHtmlOrFootnote(token.children ?? []),
+  )
 }
 
 /** Whether `a` and `b` hold the same tokens, as markdown-it renders them: their nesting level aside. */

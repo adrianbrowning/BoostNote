@@ -207,7 +207,8 @@ returns `{ view, setDoc(doc, { preserveSelection }), setReadOnly, setTheme, focu
   once per document); each of its `html_inline` tokens records where it starts (`meta.from`). Both tags of the
   pair must be `html_inline` tokens at their places, every `html_inline` token between them must start at an
   `HTMLTag` of lezer's tree, no image between them may hold an `html_inline` token in its label, no `footnote_ref`
-  token may lie between them, and the tokens from the first tag to the last must equal those markdown-it reads
+  token may lie between them, also in an image label, and the tokens from the first tag to the last must equal
+  those markdown-it reads
   from the pair's source alone, as the widget renders it, with linkify on or else off. So a pair inside a
   footnote reference label (`[^<b>n</b>]` with a `[^<b>n</b>]: …` definition, where markdown-it reads no HTML)
   stays source, and so do a pair that holds a reference link (`<b>[x][r]</b>` with an `[r]: …` definition), which

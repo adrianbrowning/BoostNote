@@ -776,6 +776,8 @@ describe('inline HTML widgets', () => {
   it('keeps a pair as source when it holds an inline footnote, which markdown-it numbers among the block’s footnotes', () => {
     expect(inline('Text ^[first] <b>^[second]</b>\n\n‸')).toEqual([])
     expect(inline('Text <b>^[note]</b>\n\n‸')).toEqual([])
+    // markdown-it reads an image label as inline content, so a footnote in it counts too.
+    expect(inline('Text <b>![^[note]](x.png)</b>\n\n‸').filter((w) => w.inline)).toEqual([])
   })
 
   it('reads an unchanged block again when an edit elsewhere changes the note’s definitions', () => {
