@@ -773,6 +773,11 @@ describe('inline HTML widgets', () => {
     expect(inline('Text <b>[^n]</b> more\n\n‸')).toEqual([{ inline: true, block: false, text: '<b>[^n]</b>' }])
   })
 
+  it('keeps a pair as source when it holds an inline footnote, which markdown-it numbers among the block’s footnotes', () => {
+    expect(inline('Text ^[first] <b>^[second]</b>\n\n‸')).toEqual([])
+    expect(inline('Text <b>^[note]</b>\n\n‸')).toEqual([])
+  })
+
   it('reads an unchanged block again when an edit elsewhere changes the note’s definitions', () => {
     const spans = (state: EditorState) => {
       ensureSyntaxTree(state, state.doc.length, 5000)

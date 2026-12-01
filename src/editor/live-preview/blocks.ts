@@ -325,11 +325,13 @@ interface OpenTags {
  * - A pair renders only when markdown-it agrees with it (`spanLinkify`), checked for the outermost pairs only, so
  *   a pair inside one that stays source stays source too. markdown-it reads the block's inline source once with
  *   the note's link reference and footnote definitions (`readBlock`); there it must read both tags of the pair as
- *   HTML, read every piece of HTML in the pair at a tag of lezer's tree and none in an image label, and read the
- *   pair's tokens as it reads the pair's source alone, with linkify on or else off. So a pair stays source inside
- *   a footnote reference label (markdown-it reads no HTML there), when it holds a reference link or a footnote
- *   reference (they need the note's definitions), and when markdown-it reads HTML in it where lezer's tree has no
- *   tag, such as a lowercase declaration (`<!doctype …>`), also in an image label.
+ *   HTML, read every piece of HTML in the pair at a tag of lezer's tree and none in an image label, read no
+ *   footnote reference in the pair, and read the pair's tokens as it reads the pair's source alone, with linkify
+ *   on or else off. So a pair stays source inside a footnote reference label (markdown-it reads no HTML there),
+ *   when it holds a reference link (it needs the note's definitions) or any footnote reference (a `[^label]`
+ *   reference or an inline `^[…]` footnote, which markdown-it numbers across the note), and when markdown-it
+ *   reads HTML in it where lezer's tree has no tag, such as a lowercase declaration (`<!doctype …>`), also in an
+ *   image label.
  * - A span that agrees only with linkify off renders with linkify off: markdown-it reads it inside a link (the
  *   text of a Markdown link, or between an `<a …>` and its `</a>`), where it turns no URL into a link of its own.
  *
@@ -498,8 +500,9 @@ function readBlock(state: EditorState, source: string): BlockReading {
  * Whether `pair` renders with linkify on (`true`) or off (`false`), or `undefined` when it stays source. In the
  * block's `reading`, both its tags must be `html_inline` tokens at their places, every `html_inline` token between
  * them must start at one of lezer's `tags`, no image between them may hold an `html_inline` token (tags in an
- * image never pair), and the tokens from its first tag to its last must be those markdown-it reads from the pair's
- * source alone, as the widget renders it: with linkify on, or else with linkify off.
+ * image never pair), no `footnote_ref` token may lie between them (a reference or inline `^[…]` footnote, which
+ * markdown-it numbers across the note), and the tokens from its first tag to its last must be those markdown-it
+ * reads from the pair's source alone, as the widget renders it: with linkify on, or else with linkify off.
  */
 function spanLinkify(reading: BlockReading, source: InlineSource, pair: TagPair, tags: Set<number>) {
   const from = pair.from - source.from
@@ -513,12 +516,13 @@ function spanLinkify(reading: BlockReading, source: InlineSource, pair: TagPair,
   const end = reading.tokens[last]
   if (first !== undefined && end && first <= last && close + end.content.length === to) {
     const inside = reading.tokens.slice(first, last + 1)
-    const unseen = inside.some(
+    const kept = inside.some(
       (token) =>
+        token.type === 'footnote_ref' ||
         (token.type === 'html_inline' && !tags.has(source.from + (token.meta?.from as number))) ||
         holdsHtml(token.children ?? []),
     )
-    if (!unseen) {
+    if (!kept) {
       const text = source.text.slice(from, to)
       result = [true, false].find((linkify) => sameTokens(inside, readInline(text, { linkify })))
     }
