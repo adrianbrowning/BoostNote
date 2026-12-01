@@ -284,12 +284,16 @@ export function inlineHtmlSpans(state: EditorState): readonly InlineSpan[] {
   const cached = spansByTree.get(tree)
   if (cached?.doc === state.doc) return cached.spans
   const spans: InlineSpan[] = []
+  const readings = new Map<string, BlockReading>()
   const cursor = tree.cursor()
   if (cursor.firstChild()) {
     do {
-      if (INLINE_HTML_PARENTS[cursor.name]) for (const span of blockInlineSpans(state, cursor.node)) spans.push(span)
+      if (INLINE_HTML_PARENTS[cursor.name]) {
+        for (const span of blockInlineSpans(state, cursor.node, readings)) spans.push(span)
+      }
     } while (cursor.nextSibling())
   }
+  lastReadings = { key: definitionsByDoc.get(state.doc)?.key, readings }
   spansByTree.set(tree, { doc: state.doc, spans })
   return spans
 }
@@ -451,10 +455,10 @@ interface OpenTags {
  * One pass over the block's inline tree (`TreeCursor.iterate`): each tag is pushed and popped once, and the
  * walk reads the source of each other node it does not enter once; those nodes never overlap. For a block with
  * a pair, markdown-it then reads its inline source once and the source of each span (outermost, so they never
- * overlap) at most twice; `readBlock` keeps those readings while the block's source and the note's definitions
- * stay the same.
+ * overlap) at most twice; `readBlock` keeps those readings from one pass to the next while the block's source and
+ * the note's definitions stay the same.
  */
-function blockInlineSpans(state: EditorState, block: SyntaxNode): InlineSpan[] {
+function blockInlineSpans(state: EditorState, block: SyntaxNode, readings: Map<string, BlockReading>): InlineSpan[] {
   const doc = state.doc
   const pairs: TagPair[] = []
   /** Where each `HTMLTag` outside an image starts. */
@@ -527,7 +531,7 @@ function blockInlineSpans(state: EditorState, block: SyntaxNode): InlineSpan[] {
   )
   if (pairs.length === 0) return []
   const source = inlineSource(state, block)
-  const reading = readBlock(state, source.text)
+  const reading = readBlock(state, source.text, readings)
   const spans: InlineSpan[] = []
   for (const pair of pairs) {
     const rendering = spanRendering(reading, source, pair, tags)
@@ -570,38 +574,35 @@ interface BlockReading {
 /** The definitions of each document as markdown-it reads them, with a key that is equal for equal definitions. */
 const definitionsByDoc = new WeakMap<Text, { definitions: NoteDefinitions; key: string }>()
 
-/** How many definitions keys `readingsByKey` keeps, and how many block readings per key. */
-const READING_KEYS = 4
-const READINGS_PER_KEY = 4000
-
 /**
- * markdown-it's block readings by the definitions key they were read with, then by inline source: a reading depends
- * on those two alone, so documents with equal definitions share it, and a block an edit left unchanged is not read
- * again. Both levels drop their least recently used entry when full.
+ * markdown-it's block readings of the last `inlineHtmlSpans` pass by inline source, with the key of the definitions
+ * they were read with. A reading depends on those two alone, so a pass takes a block that an edit left unchanged
+ * from here instead of reading it again. A pass keeps only the readings of its own blocks, so a source the note no
+ * longer holds, such as a paragraph as it was before a keystroke, is dropped after one pass.
  */
-const readingsByKey = new Map<string, Map<string, BlockReading>>()
+let lastReadings: { key: string | undefined; readings: Map<string, BlockReading> } = {
+  key: undefined,
+  readings: new Map(),
+}
 
-/** Sets `key` in `map` as its most recently used entry, dropping the least recently used one past `limit`. */
-function setRecent<K, V>(map: Map<K, V>, key: K, value: V, limit: number): void {
-  map.delete(key)
-  map.set(key, value)
-  if (map.size > limit) map.delete(map.keys().next().value as K)
+/** How many block readings the live preview holds: one per block with a tag pair in the last note read, at most. */
+export function heldBlockReadings(): number {
+  return lastReadings.readings.size
 }
 
 /**
  * markdown-it's reading of `source`, the inline source of a block of the document, with the document's link
- * reference and footnote definitions (`readDefinitions`, read once per document).
+ * reference and footnote definitions (`readDefinitions`, read once per document). It joins `readings`, the
+ * readings of the current pass, and comes from the last pass when that read `source` with equal definitions.
  */
-function readBlock(state: EditorState, source: string): BlockReading {
+function readBlock(state: EditorState, source: string, readings: Map<string, BlockReading>): BlockReading {
   let note = definitionsByDoc.get(state.doc)
   if (!note) {
     const definitions = readDefinitions(state.doc.toString())
     note = { definitions, key: JSON.stringify([definitions.references, Object.keys(definitions.footnotes)]) }
     definitionsByDoc.set(state.doc, note)
   }
-  const readings = readingsByKey.get(note.key) ?? new Map<string, BlockReading>()
-  setRecent(readingsByKey, note.key, readings, READING_KEYS)
-  let reading = readings.get(source)
+  let reading = readings.get(source) ?? (lastReadings.key === note.key ? lastReadings.readings.get(source) : undefined)
   if (!reading) {
     const tokens = readInline(source, { definitions: note.definitions })
     const html = new Map<number, number>()
@@ -610,7 +611,7 @@ function readBlock(state: EditorState, source: string): BlockReading {
     })
     reading = { tokens, html, spans: new Map() }
   }
-  setRecent(readings, source, reading, READINGS_PER_KEY)
+  readings.set(source, reading)
   return reading
 }
 

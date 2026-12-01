@@ -154,8 +154,9 @@ function isDisclosureSummary(summary: Element): boolean {
 
 /**
  * A `tag` element of class `className` and `cm-lp-rendered` holding `source`, rendered with `renderMarkdownFragment`
- * and the `user-content-` id prefix (decision 12). Every widget that attaches note HTML to the app document builds
- * its element here.
+ * and the `user-content-` id prefix, so a note id cannot become a `window` property of the app document
+ * (`window.boostnote`). The details and inline HTML widgets build their elements here; `TableWidget` sets its own
+ * escaped table HTML (`renderInlineMarkdown`).
  */
 function renderNoteHtml(
   view: EditorView,
@@ -166,7 +167,6 @@ function renderNoteHtml(
 ): HTMLElement {
   const wrap = document.createElement(tag)
   wrap.className = `${className} cm-lp-rendered`
-  // A note id would otherwise become a `window` property of the app document (`window.boostnote`).
   wrap.append(renderMarkdownFragment(source, { ...options, idPrefix: 'user-content-' }))
   // A loaded image changes the widget's height without a DOM mutation CodeMirror sees.
   for (const img of wrap.querySelectorAll('img')) img.addEventListener('load', () => view.requestMeasure())

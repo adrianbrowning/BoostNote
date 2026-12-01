@@ -232,9 +232,10 @@ returns `{ view, setDoc(doc, { preserveSelection }), setReadOnly, setTheme, focu
   Only the outermost span renders. One non-recursive pass over each block's inline tree (`TreeCursor.iterate`,
   each tag pushed and popped once, each other node's source read once, no rescans), linear in its length; for a
   block with a pair, markdown-it then reads its inline source once and the source of each outermost span at most
-  twice. The readings are a memo keyed by the definitions and the block's inline source, so documents with equal
-  definitions share them and a block an edit left unchanged is not read again (least recently used entries drop
-  first). The spans depend only on the document and its syntax tree, so they are kept per tree, and the revealed
+  twice. Each pass keeps those readings by the block's inline source and the definitions they were read with, and
+  the next pass takes a block an edit left unchanged from them instead of reading it again; it keeps only the
+  readings of its own blocks, so a paragraph's source from before a keystroke drops after one pass. The spans
+  depend only on the document and its syntax tree, so they are kept per tree, and the revealed
   ones per state (`revealedInlineSpans`, the one place the reveal rule lives): a selection-only transaction
   scans no block again, and the state field and the marker plugin share one result, which the plugin takes once
   per rebuild rather than once per visible range. The widget is `renderMarkdownFragment` with `inline: true` of

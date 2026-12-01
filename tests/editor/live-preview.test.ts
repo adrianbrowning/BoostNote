@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 
 import { editorHost } from '../../src/editor/config.ts'
 import { markdownSupport } from '../../src/editor/language.ts'
-import { buildPreviewWidgets, previewWidgets } from '../../src/editor/live-preview/blocks.ts'
+import { buildPreviewWidgets, heldBlockReadings, previewWidgets } from '../../src/editor/live-preview/blocks.ts'
 import { buildMarkerDecorations, livePreviewMarkers } from '../../src/editor/live-preview/markers.ts'
 import { editorFocusTracking, setEditorFocused } from '../../src/editor/live-preview/selection.ts'
 import {
@@ -841,6 +841,19 @@ describe('inline HTML widgets', () => {
     expect(spans(defined)).toEqual([])
     const removed = defined.update({ changes: { from: state.doc.length, to: defined.doc.length } }).state
     expect(spans(removed)).toEqual(['<b>[x][r]</b>'])
+  })
+
+  it('holds block readings only for the blocks of the last note read, so typing in a paragraph keeps no old versions', () => {
+    let state = markdownState('intro\n\nPress <kbd>Ctrl</kbd> now\n\nH<sub>2</sub>O\n\n‸')
+    const at = state.doc.toString().indexOf(' now')
+    for (let typed = 0; typed < 50; typed++) {
+      state = state.update({ changes: { from: at + typed, insert: 'x' } }).state
+      ensureSyntaxTree(state, state.doc.length, 5000)
+      buildPreviewWidgets(state)
+    }
+    expect(state.sliceDoc(0, state.doc.line(3).to)).toBe(`intro\n\nPress <kbd>Ctrl</kbd>${'x'.repeat(50)} now`)
+    // Two blocks hold a tag pair: the kbd paragraph and the sub paragraph.
+    expect(heldBlockReadings()).toBe(2)
   })
 
   it('keeps tags in an image label as source when the label holds a linked or emphasized image', () => {
