@@ -3,7 +3,7 @@ import { type EditorView, WidgetType } from '@codemirror/view'
 
 import type { EditorTheme } from '../config.ts'
 import { isModClick, modClickLink } from '../links.ts'
-import { renderMarkdownFragment } from '../render/fragment.ts'
+import { type FragmentOptions, renderMarkdownFragment } from '../render/fragment.ts'
 import { renderMath } from '../render/math.ts'
 import { cachedMermaid, type MermaidResult, mermaidNodes, renderMermaid } from '../render/mermaid.ts'
 import { setEditorFocused } from './selection.ts'
@@ -153,6 +153,27 @@ function isDisclosureSummary(summary: Element): boolean {
 }
 
 /**
+ * A `tag` element of class `className` and `cm-lp-rendered` holding `source`, rendered with `renderMarkdownFragment`
+ * and the `user-content-` id prefix (decision 12). Every widget that attaches note HTML to the app document builds
+ * its element here.
+ */
+function renderNoteHtml(
+  view: EditorView,
+  tag: 'div' | 'span',
+  className: string,
+  source: string,
+  options: Omit<FragmentOptions, 'idPrefix'>,
+): HTMLElement {
+  const wrap = document.createElement(tag)
+  wrap.className = `${className} cm-lp-rendered`
+  // A note id would otherwise become a `window` property of the app document (`window.boostnote`).
+  wrap.append(renderMarkdownFragment(source, { ...options, idPrefix: 'user-content-' }))
+  // A loaded image changes the widget's height without a DOM mutation CodeMirror sees.
+  for (const img of wrap.querySelectorAll('img')) img.addEventListener('load', () => view.requestMeasure())
+  return wrap
+}
+
+/**
  * The `<summary>` that holds `target`, when that summary is a child of a `<details>`; null for a target
  * elsewhere, such as the disclosure body. A later `<summary>` of a details is body content.
  */
@@ -192,14 +213,7 @@ export class DetailsWidget extends WidgetType {
     return other.source === this.source && other.resolveAssetUrl === this.resolveAssetUrl
   }
   toDOM(view: EditorView): HTMLElement {
-    const wrap = document.createElement('div')
-    wrap.className = 'cm-lp-details cm-lp-rendered'
-    // A note id would otherwise become a `window` property of the app document (`window.boostnote`).
-    wrap.append(
-      renderMarkdownFragment(this.source, { resolveAssetUrl: this.resolveAssetUrl, idPrefix: 'user-content-' }),
-    )
-    // A loaded image changes the widget's height without a DOM mutation CodeMirror sees.
-    for (const img of wrap.querySelectorAll('img')) img.addEventListener('load', () => view.requestMeasure())
+    const wrap = renderNoteHtml(view, 'div', 'cm-lp-details', this.source, { resolveAssetUrl: this.resolveAssetUrl })
     const showSource = () => {
       view.dispatch({
         selection: { anchor: view.posAtDOM(wrap) },
@@ -275,19 +289,11 @@ export class InlineHtmlWidget extends WidgetType {
     )
   }
   toDOM(view: EditorView): HTMLElement {
-    const wrap = document.createElement('span')
-    wrap.className = 'cm-lp-inline-html cm-lp-rendered'
-    // A note id would otherwise become a `window` property of the app document (`window.boostnote`).
-    wrap.append(
-      renderMarkdownFragment(this.source, {
-        resolveAssetUrl: this.resolveAssetUrl,
-        idPrefix: 'user-content-',
-        inline: true,
-        linkify: this.linkify,
-      }),
-    )
-    for (const img of wrap.querySelectorAll('img')) img.addEventListener('load', () => view.requestMeasure())
-    return wrap
+    return renderNoteHtml(view, 'span', 'cm-lp-inline-html', this.source, {
+      resolveAssetUrl: this.resolveAssetUrl,
+      inline: true,
+      linkify: this.linkify,
+    })
   }
   ignoreEvent(): boolean {
     return false

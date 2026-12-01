@@ -1,4 +1,4 @@
-import type { Env, Token } from 'markdown-it'
+import type { Env, MarkdownIt, Token } from 'markdown-it'
 
 import { codeBlockHtml, createMarkdownIt, escapeHtml, fenceLanguage, mathBlockHtml } from '../../shared/markdown-it.ts'
 import { renderMath } from './math.ts'
@@ -32,36 +32,47 @@ function slot(env: FragmentEnv, tex: string, display: boolean): string {
   return `\uE000${env.nonce}:${env.math.length - 1}\uE001`
 }
 
-const md = createMarkdownIt()
+/**
+ * A markdown-it instance for the live preview: the note configuration with linkify on or off, the editor's math and
+ * fence rules, and each `html_inline` token's offset. Built once per linkify setting, so no call changes the
+ * options of an instance another call uses.
+ */
+function createFragmentMarkdownIt(linkify: boolean): MarkdownIt {
+  const md = createMarkdownIt().set({ linkify })
+  // Each `html_inline` token records where it starts in the source it was read from (`meta.from`), so the live
+  // preview can tell which tags markdown-it reads as HTML (`readInline`); what renders is unchanged. The wrapper
+  // reads the rule from the ruler's private `__rules__` list, so a markdown-it without it fails at module load.
+  const htmlInline = md.inline.ruler.__rules__.find((rule) => rule.name === 'html_inline')?.fn
+  if (!htmlInline) throw new Error('markdown-it has no html_inline rule')
+  md.inline.ruler.at('html_inline', (state, silent) => {
+    const from = state.pos
+    if (!htmlInline(state, silent)) return false
+    const token = state.tokens.at(-1)
+    if (!silent && token) token.meta = { from }
+    return true
+  })
+  // `env` is always the `FragmentEnv` that `renderMarkdownFragment` passes to `render`.
+  md.renderer.rules.math_inline = (tokens, index, _options, env) => {
+    const token = tokens[index]
+    return token ? slot(env as FragmentEnv, token.content, token.markup === '$$') : ''
+  }
+  md.renderer.rules.math_block = (tokens, index, _options, env) => {
+    const token = tokens[index]
+    return token ? mathBlockHtml(slot(env as FragmentEnv, token.content, true)) : ''
+  }
+  md.renderer.rules.fence = (tokens, index, _options, env) => {
+    const token = tokens[index]
+    if (!token) return ''
+    const language = fenceLanguage(token)
+    if (language === 'math') return mathBlockHtml(slot(env as FragmentEnv, token.content, true))
+    return codeBlockHtml(language, escapeHtml(token.content))
+  }
+  return md
+}
 
-// Each `html_inline` token records where it starts in the source it was read from (`meta.from`), so the live
-// preview can tell which tags markdown-it reads as HTML (`readInline`); what renders is unchanged.
-const htmlInline = md.inline.ruler.__rules__.find((rule) => rule.name === 'html_inline')?.fn
-if (!htmlInline) throw new Error('markdown-it has no html_inline rule')
-md.inline.ruler.at('html_inline', (state, silent) => {
-  const from = state.pos
-  if (!htmlInline(state, silent)) return false
-  const token = state.tokens.at(-1)
-  if (!silent && token) token.meta = { from }
-  return true
-})
-
-// `env` is always the `FragmentEnv` that `renderMarkdownFragment` passes to `render`.
-md.renderer.rules.math_inline = (tokens, index, _options, env) => {
-  const token = tokens[index]
-  return token ? slot(env as FragmentEnv, token.content, token.markup === '$$') : ''
-}
-md.renderer.rules.math_block = (tokens, index, _options, env) => {
-  const token = tokens[index]
-  return token ? mathBlockHtml(slot(env as FragmentEnv, token.content, true)) : ''
-}
-md.renderer.rules.fence = (tokens, index, _options, env) => {
-  const token = tokens[index]
-  if (!token) return ''
-  const language = fenceLanguage(token)
-  if (language === 'math') return mathBlockHtml(slot(env as FragmentEnv, token.content, true))
-  return codeBlockHtml(language, escapeHtml(token.content))
-}
+/** The instances for linkify on (the export's setting) and off; `linkify: false` in the options picks the second. */
+const linkified = createFragmentMarkdownIt(true)
+const unlinkified = createFragmentMarkdownIt(false)
 
 /**
  * `source` (Markdown, e.g. one HTML construct of a note) rendered for the live preview with the export's
@@ -71,15 +82,19 @@ md.renderer.rules.fence = (tokens, index, _options, env) => {
  * without syntax colours, and a ```` ```math ```` fence renders as KaTeX block math, as in the export.
  * Math is rendered with the editor's KaTeX call and inserted after sanitising, through slot tokens
  * carrying a per-render random nonce. A footnote reference renders against the definitions in `source` alone.
- * With `inline` set, `source` renders as inline content, as markdown-it renders the text of a paragraph;
- * with `linkify: false`, it renders with linkify off, as markdown-it renders text inside a link.
+ * With `inline` set, `source` renders as inline content, as markdown-it renders the text of a paragraph, and an
+ * inline footnote (`^[…]`) as its reference alone, with no footnotes section; with `linkify: false`, it renders
+ * with linkify off, as markdown-it renders text inside a link.
  */
 export function renderMarkdownFragment(source: string, options: FragmentOptions): DocumentFragment {
   const nonce = [...crypto.getRandomValues(new Uint8Array(6))].map((b) => b.toString(16).padStart(2, '0')).join('')
   const env: FragmentEnv = { math: [], nonce }
-  const html = withLinkify(options.linkify, () =>
-    options.inline ? md.renderInline(source, env) : md.render(source, env),
-  )
+  const md = options.linkify === false ? unlinkified : linkified
+  // In inline mode only the inline token renders: the footnote plugin appends a footnotes section after it for an
+  // inline footnote (`^[…]`), which would show inside the line.
+  const html = options.inline
+    ? md.renderer.render(md.parseInline(source, env).slice(0, 1), md.options, env)
+    : md.render(source, env)
   const fragment = sanitizeHtmlFragment(html, { image: options.resolveAssetUrl, idPrefix: options.idPrefix })
   if (env.math.length > 0) fillMathSlots(fragment, env)
   return fragment
@@ -96,7 +111,7 @@ export interface NoteDefinitions {
 /** The definitions in `note` (a whole note), read with markdown-it's block rules alone. */
 export function readDefinitions(note: string): NoteDefinitions {
   const env: Env = {}
-  md.block.parse(note.replaceAll('\0', '\uFFFD'), md, env, [])
+  linkified.block.parse(note.replaceAll('\0', '\uFFFD'), linkified, env, [])
   const footnotes = (env.footnotes as { refs?: Record<string, number> } | undefined)?.refs ?? {}
   return { references: env.references ?? {}, footnotes }
 }
@@ -104,7 +119,8 @@ export function readDefinitions(note: string): NoteDefinitions {
 /**
  * markdown-it's inline tokens for `source` (the inline text of a paragraph or heading, or a part of it), read with
  * the note's `definitions` (unset, none) and linkify on or off (`linkify`, as `renderMarkdownFragment` takes it).
- * Each `html_inline` token holds its offset in `source` in `meta.from`.
+ * Each top-level `html_inline` token holds its offset in `source` in `meta.from`; one in an image label (in an image
+ * token's `children`) holds its offset in the label text, which markdown-it parses on its own.
  */
 export function readInline(source: string, options: { definitions?: NoteDefinitions; linkify?: boolean }): Token[] {
   const { definitions } = options
@@ -112,18 +128,8 @@ export function readInline(source: string, options: { definitions?: NoteDefiniti
   const env: Env = definitions
     ? { references: definitions.references, footnotes: { refs: Object.create(definitions.footnotes) } }
     : {}
-  return withLinkify(options.linkify, () => md.parseInline(source, env)[0]?.children ?? [])
-}
-
-/** `read()` with linkify off when `linkify` is `false`: one instance and its rules serve both, for this call only. */
-function withLinkify<T>(linkify: boolean | undefined, read: () => T): T {
-  const saved = md.options.linkify
-  if (linkify === false) md.set({ linkify: false })
-  try {
-    return read()
-  } finally {
-    md.set({ linkify: saved })
-  }
+  const md = options.linkify === false ? unlinkified : linkified
+  return md.parseInline(source, env)[0]?.children ?? []
 }
 
 /** Replaces each slot token in the text of `root` with its KaTeX markup. */

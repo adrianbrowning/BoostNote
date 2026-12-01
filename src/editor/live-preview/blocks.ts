@@ -127,25 +127,32 @@ export function buildPreviewWidgets(state: EditorState): DecorationSet {
     return true
   }
   const constructs = detailsConstructs(state)
-  /** Index of the first construct that does not end before the current node. */
-  let next = 0
+  const constructAt = rangeHolding(constructs)
   /** End of the last details construct entered: nodes before it are under its widget or its revealed source. */
   let widgetEnd = -1
-  /**
-   * The inline HTML spans of the blocks entered, in document order: nodes inside one are under its widget or, while
-   * the selection touches it, its exact source.
-   */
-  const covered: InlineSpan[] = []
-  /** Index of the first covered span that does not end at or before the current node. */
-  let nextSpan = 0
+  const spans = inlineHtmlSpans(state)
+  const revealedSpans = revealedInlineSpans(state)
+  /** Index of the first revealed span not yet met: revealed spans are a subsequence of `spans`. */
+  let nextRevealed = 0
+  const spanConstruct = rangeHolding(constructs)
+  for (const span of spans) {
+    if (span === revealedSpans[nextRevealed]) {
+      nextRevealed++
+      continue
+    }
+    if (spanConstruct(span)) continue
+    const widget = new InlineHtmlWidget(doc.sliceString(span.from, span.to), host.resolveAssetUrl, span.linkify)
+    decorations.push(Decoration.replace({ widget }).range(span.from, span.to))
+  }
+  /** Nodes inside a span are under its widget or, while the selection touches it, its exact source. */
+  const spanAt = rangeHolding(spans)
 
   syntaxTree(state).iterate({
     enter(ref) {
       const node = ref.node
       if (node.from < widgetEnd) return false
-      while ((constructs[next]?.to ?? Infinity) < node.from) next++
-      const construct = constructs[next]
-      if (construct && node.name !== 'Document' && node.from >= construct.from) {
+      const construct = node.name === 'Document' ? undefined : constructAt(node)
+      if (construct) {
         widgetEnd = construct.to
         if (!selectionTouches(state, construct.from, construct.to)) {
           const source = doc.sliceString(construct.from, construct.to)
@@ -158,17 +165,7 @@ export function buildPreviewWidgets(state: EditorState): DecorationSet {
         }
         return false
       }
-      while ((covered[nextSpan]?.to ?? Infinity) <= node.from) nextSpan++
-      if (node.from >= (covered[nextSpan]?.from ?? Infinity)) return false
-      if (INLINE_HTML_PARENTS[node.name] && node.parent?.name === 'Document') {
-        for (const span of inlineHtmlSpans(state, node)) {
-          covered.push(span)
-          if (selectionTouches(state, span.from, span.to)) continue
-          const widget = new InlineHtmlWidget(doc.sliceString(span.from, span.to), host.resolveAssetUrl, span.linkify)
-          decorations.push(Decoration.replace({ widget }).range(span.from, span.to))
-        }
-        return undefined
-      }
+      if (spanAt(node)) return false
       switch (node.name) {
         case 'HTMLBlock':
           return false
@@ -242,13 +239,72 @@ export function buildPreviewWidgets(state: EditorState): DecorationSet {
   return Decoration.set(decorations, true)
 }
 
+/** A range of the document, from `from` up to `to`. */
+export interface DocRange {
+  from: number
+  to: number
+}
+
 /**
- * The inline HTML spans of `node` that the selection touches, whose exact source shows, when `node` is a top-level
- * paragraph or heading; otherwise none.
+ * For nodes met in document order (as a tree walk enters them): the range of `ranges` (in order, not overlapping)
+ * that holds the node, or `undefined`. The first call finds its place by binary search and each call moves past the
+ * ranges that end at or before the node, so one walk reads `ranges` once.
  */
-export function revealedInlineSpans(state: EditorState, node: SyntaxNode): InlineSpan[] {
-  if (!INLINE_HTML_PARENTS[node.name] || node.parent?.name !== 'Document') return []
-  return inlineHtmlSpans(state, node).filter((span) => selectionTouches(state, span.from, span.to))
+export function rangeHolding<R extends DocRange>(ranges: readonly R[]): (node: DocRange) => R | undefined {
+  let next = -1
+  return (node) => {
+    if (next < 0) {
+      let high = ranges.length
+      next = 0
+      while (next < high) {
+        const middle = (next + high) >> 1
+        if ((ranges[middle] as R).to <= node.from) next = middle + 1
+        else high = middle
+      }
+    }
+    while ((ranges[next]?.to ?? Infinity) <= node.from) next++
+    const range = ranges[next]
+    return range && range.from <= node.from && node.to <= range.to ? range : undefined
+  }
+}
+
+/** The last `inlineHtmlSpans` result per syntax tree, with the document it was computed for. */
+const spansByTree = new WeakMap<Tree, { doc: Text; spans: InlineSpan[] }>()
+/** The last `revealedInlineSpans` result per state. */
+const revealedByState = new WeakMap<EditorState, InlineSpan[]>()
+
+/**
+ * The inline HTML spans of the note's top-level paragraphs and headings, in document order (`blockInlineSpans`).
+ * They depend only on the document and its syntax tree, so they are kept per tree: a selection-only transaction,
+ * or the marker plugin after the state field, gets them without a new scan.
+ */
+export function inlineHtmlSpans(state: EditorState): readonly InlineSpan[] {
+  const tree = syntaxTree(state)
+  const cached = spansByTree.get(tree)
+  if (cached?.doc === state.doc) return cached.spans
+  const spans: InlineSpan[] = []
+  const cursor = tree.cursor()
+  if (cursor.firstChild()) {
+    do {
+      if (INLINE_HTML_PARENTS[cursor.name]) for (const span of blockInlineSpans(state, cursor.node)) spans.push(span)
+    } while (cursor.nextSibling())
+  }
+  spansByTree.set(tree, { doc: state.doc, spans })
+  return spans
+}
+
+/**
+ * The inline HTML spans that the selection touches, in document order (the same objects as in `inlineHtmlSpans`):
+ * each shows its exact source, with no widget and no hidden marker in it. Kept per state, so the state field and
+ * the marker plugin share one result.
+ */
+export function revealedInlineSpans(state: EditorState): readonly InlineSpan[] {
+  let revealed = revealedByState.get(state)
+  if (!revealed) {
+    revealed = inlineHtmlSpans(state).filter((span) => selectionTouches(state, span.from, span.to))
+    revealedByState.set(state, revealed)
+  }
+  return revealed
 }
 
 /** Top-level blocks whose inline HTML renders: paragraphs and headings. */
@@ -342,7 +398,8 @@ interface OpenTags {
  * overlap) at most twice; `readBlock` keeps those readings while the block's source and the note's definitions
  * stay the same.
  */
-function inlineHtmlSpans(state: EditorState, block: SyntaxNode): InlineSpan[] {
+function blockInlineSpans(state: EditorState, block: SyntaxNode): InlineSpan[] {
+  const doc = state.doc
   const pairs: TagPair[] = []
   /** Where each `HTMLTag` outside an image starts. */
   const tags = new Set<number>()
@@ -372,12 +429,12 @@ function inlineHtmlSpans(state: EditorState, block: SyntaxNode): InlineSpan[] {
         return undefined
       }
       if (imageDepth > 0 || node.name !== 'HTMLTag') {
-        if (!TEXT_SPANS[node.name] && state.sliceDoc(node.from, node.to).includes('<')) poison = node.from
+        if (!TEXT_SPANS[node.name] && doc.sliceString(node.from, node.to).includes('<')) poison = node.from
         return false
       }
       tags.add(node.from)
       const open = scopes.at(-1) as OpenTags
-      const tag = /^<(\/?)([a-z][a-z0-9-]*)/i.exec(state.sliceDoc(node.from, Math.min(node.to, node.from + 40)))
+      const tag = /^<(\/?)([a-z][a-z0-9-]*)/i.exec(doc.sliceString(node.from, Math.min(node.to, node.from + 40)))
       const name = tag?.[2]?.toLowerCase()
       if (!tag || !name || !INLINE_TAGS.has(name)) {
         poison = node.from
@@ -457,17 +514,23 @@ interface BlockReading {
 /** The definitions of each document as markdown-it reads them, with a key that is equal for equal definitions. */
 const definitionsByDoc = new WeakMap<Text, { definitions: NoteDefinitions; key: string }>()
 
+/** How many definitions keys `readingsByKey` keeps, and how many block readings per key. */
+const READING_KEYS = 4
+const READINGS_PER_KEY = 4000
+
 /**
- * The block readings for the document read last (`doc`), by inline source: those read for it (`current`) and, when
- * the document read before it has the same definitions (`key`), those read for that one (`previous`), so a block
- * an edit left unchanged is not read again.
+ * markdown-it's block readings by the definitions key they were read with, then by inline source: a reading depends
+ * on those two alone, so documents with equal definitions share it, and a block an edit left unchanged is not read
+ * again. Both levels drop their least recently used entry when full.
  */
-let readings: {
-  doc: Text | undefined
-  key: string
-  current: Map<string, BlockReading>
-  previous: Map<string, BlockReading>
-} = { doc: undefined, key: '', current: new Map(), previous: new Map() }
+const readingsByKey = new Map<string, Map<string, BlockReading>>()
+
+/** Sets `key` in `map` as its most recently used entry, dropping the least recently used one past `limit`. */
+function setRecent<K, V>(map: Map<K, V>, key: K, value: V, limit: number): void {
+  map.delete(key)
+  map.set(key, value)
+  if (map.size > limit) map.delete(map.keys().next().value as K)
+}
 
 /**
  * markdown-it's reading of `source`, the inline source of a block of the document, with the document's link
@@ -480,11 +543,9 @@ function readBlock(state: EditorState, source: string): BlockReading {
     note = { definitions, key: JSON.stringify([definitions.references, Object.keys(definitions.footnotes)]) }
     definitionsByDoc.set(state.doc, note)
   }
-  if (readings.doc !== state.doc) {
-    const previous = readings.key === note.key ? readings.current : new Map<string, BlockReading>()
-    readings = { doc: state.doc, key: note.key, current: new Map(), previous }
-  }
-  let reading = readings.current.get(source) ?? readings.previous.get(source)
+  const readings = readingsByKey.get(note.key) ?? new Map<string, BlockReading>()
+  setRecent(readingsByKey, note.key, readings, READING_KEYS)
+  let reading = readings.get(source)
   if (!reading) {
     const tokens = readInline(source, { definitions: note.definitions })
     const html = new Map<number, number>()
@@ -493,7 +554,7 @@ function readBlock(state: EditorState, source: string): BlockReading {
     })
     reading = { tokens, html, spans: new Map() }
   }
-  readings.current.set(source, reading)
+  setRecent(readings, source, reading, READINGS_PER_KEY)
   return reading
 }
 

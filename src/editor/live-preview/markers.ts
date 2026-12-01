@@ -3,7 +3,13 @@ import type { EditorState, Range } from '@codemirror/state'
 import { Decoration, type DecorationSet, type EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view'
 import type { SyntaxNode } from '@lezer/common'
 
-import { type DetailsConstruct, revealedConstructs, revealedInlineSpans } from './blocks.ts'
+import {
+  type DetailsConstruct,
+  type DocRange,
+  rangeHolding,
+  revealedConstructs,
+  revealedInlineSpans,
+} from './blocks.ts'
 import { editorFocused, selectionTouches } from './selection.ts'
 import { BulletWidget } from './widgets.ts'
 
@@ -25,13 +31,16 @@ const INLINE_MARKS: Record<string, string> = {
  * Inline live preview for `[from, to)`: styles headings, quotes, lists, code blocks and links, and hides
  * markdown markers (`#`, `*`, `_`, `` ` ``, `~~`, link brackets/URLs, `>`) unless the selection touches
  * the construct (or, for line-level markers, its line). Inside a details construct the selection touches,
- * nothing is hidden or styled, so its exact source shows; `revealed` holds those constructs.
+ * nothing is hidden or styled, so its exact source shows; `revealed` holds those constructs. No node inside a
+ * revealed inline HTML span (`revealedSpans`, in document order) gets a decoration, so no marker in it is hidden,
+ * though a link or heading around one still styles it.
  */
 export function buildMarkerDecorations(
   state: EditorState,
   from = 0,
   to = state.doc.length,
   revealed: readonly DetailsConstruct[] = revealedConstructs(state),
+  revealedSpans: readonly DocRange[] = revealedInlineSpans(state),
 ): Range<Decoration>[] {
   const decorations: Range<Decoration>[] = []
   const doc = state.doc
@@ -54,9 +63,7 @@ export function buildMarkerDecorations(
     }
   }
 
-  /** The revealed inline HTML spans of the blocks entered, in order; nothing inside one is hidden or styled. */
-  const revealedSpans: { from: number; to: number }[] = []
-  let nextSpan = 0
+  const revealedSpanAt = rangeHolding(revealedSpans)
   syntaxTree(state).iterate({
     from,
     to,
@@ -64,9 +71,7 @@ export function buildMarkerDecorations(
       const node = ref.node
       const name = node.name
       if (revealed.some((construct) => node.from >= construct.from && node.to <= construct.to)) return false
-      while ((revealedSpans[nextSpan]?.to ?? Infinity) <= node.from) nextSpan++
-      if (node.from >= (revealedSpans[nextSpan]?.from ?? Infinity)) return false
-      revealedSpans.push(...revealedInlineSpans(state, node))
+      if (revealedSpanAt(node)) return false
 
       const heading = HEADING_LEVEL.exec(name)
       if (heading) {
@@ -180,8 +185,11 @@ export function buildMarkerDecorations(
 function buildForView(view: EditorView): DecorationSet {
   const decorations: Range<Decoration>[] = []
   const revealed = revealedConstructs(view.state)
+  const revealedSpans = revealedInlineSpans(view.state)
   for (const { from, to } of view.visibleRanges) {
-    decorations.push(...buildMarkerDecorations(view.state, from, to, revealed))
+    for (const decoration of buildMarkerDecorations(view.state, from, to, revealed, revealedSpans)) {
+      decorations.push(decoration)
+    }
   }
   return Decoration.set(decorations, true)
 }
