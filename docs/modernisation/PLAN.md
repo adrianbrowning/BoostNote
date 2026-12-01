@@ -192,8 +192,9 @@ returns `{ view, setDoc(doc, { preserveSelection }), setReadOnly, setTheme, focu
   stays source when anything between its tags, in its parent or a parent inside it, is a comment, a processing
   instruction, a tag off the allow-list (`<script>`, `<blink>`), a closing tag with no opening tag, an opening
   tag left unmatched (when the closing tag pairs, open tags after its opener are dropped, so tags never pair
-  across it; an opening tag still open when its parent ends counts the same) or a pair that stays source. An
-  unmatched tag, a tag off the allow-list, a comment and inline HTML in a blockquote or list item stay source.
+  across it; an opening tag still open when its parent ends counts the same), a pair that stays source, or any
+  HTML in an image label (alt text drops HTML; tags there never pair). An unmatched tag, a tag off the
+  allow-list, a comment and inline HTML in a blockquote or list item stay source.
   Only the outermost span renders. One non-recursive pass over the block's inline tree
   (`TreeCursor.iterate`, each tag pushed and popped once, no rescans), linear in its length. The widget
   is `renderMarkdownFragment` with `inline: true` (markdown-it `renderInline`) of the span's source, with

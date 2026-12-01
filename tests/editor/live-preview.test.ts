@@ -719,6 +719,13 @@ describe('inline HTML widgets', () => {
     ]) {
       expect(inline(`Text ${doc} more\n\n‸`), doc).toEqual([])
     }
+    // The image itself still renders as an image widget; only its HTML span stays source.
+    expect(inline('Text <span>![a<!-- c -->b](x.png)</span> more\n\n‸')).toEqual([
+      { inline: false, block: false, text: '![a<!-- c -->b](x.png)' },
+    ])
+    expect(inline('Text <span>*![<script>x</script>](x.png)*</span> more\n\n‸')).toEqual([
+      { inline: false, block: false, text: '![<script>x</script>](x.png)' },
+    ])
   })
 
   it('shows the source while the selection touches the span', () => {

@@ -298,6 +298,8 @@ interface OpenTags {
  * - A pair stays source when it holds a comment, a processing instruction, a tag not on
  *   `HTML_POLICY.allowedTags` (`<script>`, `<blink>`), an unmatched tag or a pair that stays source. Opening tags
  *   left unmatched inside a pair are dropped, so they never pair across its closing tag.
+ * - A pair stays source when an image label in it holds any HTML: an image's alt text drops HTML, so it would
+ *   not show. Tags in an image label never pair.
  * - A span inside a later one is dropped for it.
  *
  * One pass over the block's inline tree (`TreeCursor.iterate`): each tag is pushed and popped once.
@@ -311,6 +313,8 @@ function inlineHtmlSpans(state: EditorState, block: SyntaxNode): InlineSpan[] {
    * before it stays source.
    */
   let poison = -1
+  /** Whether the walk is inside an `Image` (images do not nest). */
+  let inImage = false
   const push = (span: InlineSpan) => {
     while ((spans.at(-1)?.from ?? -1) >= span.from) spans.pop()
     spans.push(span)
@@ -319,6 +323,13 @@ function inlineHtmlSpans(state: EditorState, block: SyntaxNode): InlineSpan[] {
   const drop = (open: OpenTags) => open.byName.get(open.names.pop() as string)?.pop() ?? -1
   block.cursor().iterate(
     (node) => {
+      if (node.name === 'Image') inImage = true
+      if (inImage) {
+        if (node.name === 'HTMLTag' || node.name === 'Comment' || node.name === 'ProcessingInstruction') {
+          poison = node.from
+        }
+        return undefined
+      }
       if (INLINE_HTML_SCOPES[node.name]) {
         scopes.push({ byName: new Map(), names: [] })
         return undefined
@@ -353,7 +364,8 @@ function inlineHtmlSpans(state: EditorState, block: SyntaxNode): InlineSpan[] {
       return false
     },
     (node) => {
-      if (!INLINE_HTML_SCOPES[node.name]) return
+      if (node.name === 'Image') inImage = false
+      if (inImage || !INLINE_HTML_SCOPES[node.name]) return
       const open = scopes.pop() as OpenTags
       // An opening tag still open when its parent ends is unmatched, inside any pair around the parent.
       if (open.names.length > 0) poison = Math.max(poison, drop(open))
