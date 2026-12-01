@@ -258,14 +258,21 @@ export class DetailsWidget extends WidgetType {
  * not navigate; the editor sees its events, so a click places the cursor at the span, which shows its source.
  */
 export class InlineHtmlWidget extends WidgetType {
+  /**
+   * `inLink`: the span lies in the text of a Markdown link, so it renders with linkify off, as markdown-it
+   * renders a link's text in the note.
+   */
   constructor(
     readonly source: string,
     readonly resolveAssetUrl: (relPath: string) => string,
+    readonly inLink: boolean,
   ) {
     super()
   }
   eq(other: InlineHtmlWidget): boolean {
-    return other.source === this.source && other.resolveAssetUrl === this.resolveAssetUrl
+    return (
+      other.source === this.source && other.resolveAssetUrl === this.resolveAssetUrl && other.inLink === this.inLink
+    )
   }
   toDOM(view: EditorView): HTMLElement {
     const wrap = document.createElement('span')
@@ -276,6 +283,7 @@ export class InlineHtmlWidget extends WidgetType {
         resolveAssetUrl: this.resolveAssetUrl,
         idPrefix: 'user-content-',
         inline: true,
+        linkify: !this.inLink,
       }),
     )
     for (const img of wrap.querySelectorAll('img')) img.addEventListener('load', () => view.requestMeasure())

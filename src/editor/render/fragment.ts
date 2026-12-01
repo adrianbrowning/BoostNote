@@ -11,6 +11,11 @@ export interface FragmentOptions {
   idPrefix?: string
   /** Render `source` as inline content (markdown-it `renderInline`): no paragraph or other block around it. */
   inline?: boolean
+  /**
+   * `false` renders with linkify off, as markdown-it renders the text of a link (its label), where it
+   * turns no URL into a link of its own; unset, linkify is on, as in the export.
+   */
+  linkify?: boolean
 }
 
 /** Per-render state handed to the markdown-it rules through `env`. */
@@ -53,15 +58,22 @@ md.renderer.rules.fence = (tokens, index, _options, env) => {
  * without syntax colours, and a ```` ```math ```` fence renders as KaTeX block math, as in the export.
  * Math is rendered with the editor's KaTeX call and inserted after sanitising, through slot tokens
  * carrying a per-render random nonce. A footnote reference renders against the definitions in `source` alone.
- * With `inline` set, `source` renders as inline content, as markdown-it renders the text of a paragraph.
+ * With `inline` set, `source` renders as inline content, as markdown-it renders the text of a paragraph;
+ * with `linkify: false`, it renders with linkify off, as markdown-it renders the text of a link.
  */
 export function renderMarkdownFragment(source: string, options: FragmentOptions): DocumentFragment {
   const nonce = [...crypto.getRandomValues(new Uint8Array(6))].map((b) => b.toString(16).padStart(2, '0')).join('')
   const env: FragmentEnv = { math: [], nonce }
-  const fragment = sanitizeHtmlFragment(options.inline ? md.renderInline(source, env) : md.render(source, env), {
-    image: options.resolveAssetUrl,
-    idPrefix: options.idPrefix,
-  })
+  let html: string
+  // One instance and its renderer rules for both: linkify goes off for this synchronous render only.
+  const linkify = md.options.linkify
+  if (options.linkify === false) md.set({ linkify: false })
+  try {
+    html = options.inline ? md.renderInline(source, env) : md.render(source, env)
+  } finally {
+    md.set({ linkify })
+  }
+  const fragment = sanitizeHtmlFragment(html, { image: options.resolveAssetUrl, idPrefix: options.idPrefix })
   if (env.math.length > 0) fillMathSlots(fragment, env)
   return fragment
 }

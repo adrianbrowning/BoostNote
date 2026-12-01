@@ -751,4 +751,33 @@ describe('inline HTML widget', () => {
     span?.click()
     expect((globalThis as { pwned?: unknown }).pwned).toBeUndefined()
   })
+
+  it('renders a span in link text without linkify, as the export does', () => {
+    const linksIn = (doc: string) => {
+      const { parent } = mount(doc)
+      const wrap = parent.querySelector('.cm-lp-inline-html')
+      const links = [...(wrap?.querySelectorAll('a[href]') ?? [])].map((a) => a.getAttribute('href'))
+      const result = { bold: wrap?.querySelector('b')?.textContent, links }
+      editor?.destroy()
+      editor = undefined
+      parent.remove()
+      return result
+    }
+    const plain = { bold: 'https://x.dev/a', links: [] }
+    expect(linksIn('See [<b>https://github.com/x</b>](https://github.com/org/repo)')).toEqual({
+      bold: 'https://github.com/x',
+      links: [],
+    })
+    expect(linksIn('See *[<b>https://x.dev/a</b>](q)*')).toEqual(plain)
+    expect(linksIn('See [*<b>https://x.dev/a</b>*](q)')).toEqual(plain)
+    expect(linksIn('See [![i](i.png) <b>https://x.dev/a</b>](q)')).toEqual(plain)
+    expect(linksIn('See [<b>https://x.dev/a</b>][r]\n\n[r]: https://q')).toEqual(plain)
+    expect(linksIn('See [<b>https://x.dev/a</b>]\n\n[<B>https://x.dev/a</b>]: https://q')).toEqual(plain)
+  })
+
+  it('keeps linkify in brackets that are no link, as the export does', () => {
+    const { parent } = mount('See [<b>https://x.dev/a</b>] and [<i>https://x.dev/b</i>][nope]')
+    const links = [...parent.querySelectorAll('.cm-lp-inline-html a[href]')].map((a) => a.getAttribute('href'))
+    expect(links).toEqual(['https://x.dev/a', 'https://x.dev/b'])
+  })
 })

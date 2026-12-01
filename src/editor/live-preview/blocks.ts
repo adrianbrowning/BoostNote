@@ -162,7 +162,7 @@ export function buildPreviewWidgets(state: EditorState): DecorationSet {
         for (const span of inlineHtmlSpans(state, node)) {
           covered.push(span)
           if (selectionTouches(state, span.from, span.to)) continue
-          const widget = new InlineHtmlWidget(doc.sliceString(span.from, span.to), host.resolveAssetUrl)
+          const widget = new InlineHtmlWidget(doc.sliceString(span.from, span.to), host.resolveAssetUrl, span.inLink)
           decorations.push(Decoration.replace({ widget }).range(span.from, span.to))
         }
         return undefined
@@ -280,12 +280,18 @@ const TEXT_SPANS: Record<string, true> = { InlineCode: true, Escape: true }
 interface InlineSpan {
   from: number
   to: number
+  /** Whether the span lies in the text of a Markdown link, where markdown-it turns no URL into a link. */
+  inLink: boolean
 }
 
-/** The unmatched opening tags of one inline parent: a stack of positions per name, and their names in order. */
+/**
+ * The unmatched opening tags of one inline parent: a stack of positions per name, and their names in order;
+ * and whether the parent lies in (or is) the text of a Markdown link.
+ */
 interface OpenTags {
   byName: Map<string, number[]>
   names: string[]
+  inLink: boolean
 }
 
 /**
@@ -308,6 +314,8 @@ interface OpenTags {
  * - A pair stays source when an image in it holds a `<` outside a code span or escape, as in its label: an
  *   image's alt text drops HTML, so it would not show. Tags in an image never pair.
  * - A span inside a later one is dropped for it.
+ * - A span in the text of a Markdown link (`isMarkdownLink`), also inside emphasis there, is marked `inLink`,
+ *   so it renders with linkify off: markdown-it turns no URL in a link's text into a link of its own.
  *
  * One pass over the block's inline tree (`TreeCursor.iterate`): each tag is pushed and popped once, and the
  * walk reads the source of each other node it does not enter once; those nodes never overlap.
@@ -336,7 +344,10 @@ function inlineHtmlSpans(state: EditorState, block: SyntaxNode): InlineSpan[] {
         return undefined
       }
       if (INLINE_HTML_SCOPES[node.name]) {
-        if (imageDepth === 0) scopes.push({ byName: new Map(), names: [] })
+        if (imageDepth === 0) {
+          const inLink = scopes.at(-1)?.inLink === true || (node.name === 'Link' && isMarkdownLink(state, node.node))
+          scopes.push({ byName: new Map(), names: [], inLink })
+        }
         return undefined
       }
       if (imageDepth > 0 || node.name !== 'HTMLTag') {
@@ -350,7 +361,7 @@ function inlineHtmlSpans(state: EditorState, block: SyntaxNode): InlineSpan[] {
         poison = node.from
       } else if (!tag[1]) {
         if (VOID_TAGS.has(name)) {
-          push({ from: node.from, to: node.to })
+          push({ from: node.from, to: node.to, inLink: open.inLink })
         } else {
           const stack = open.byName.get(name)
           if (stack) stack.push(node.from)
@@ -366,7 +377,7 @@ function inlineHtmlSpans(state: EditorState, block: SyntaxNode): InlineSpan[] {
         // Opening tags after `from` are left unmatched inside the pair.
         while (open.names.at(-1) !== name) poison = Math.max(poison, drop(open))
         drop(open)
-        if (poison < from) push({ from, to: node.to })
+        if (poison < from) push({ from, to: node.to, inLink: open.inLink })
       }
       return false
     },
@@ -380,6 +391,61 @@ function inlineHtmlSpans(state: EditorState, block: SyntaxNode): InlineSpan[] {
     },
   )
   return spans
+}
+
+/**
+ * Whether `link` (a lezer `Link` node, which lezer makes of any `[…]`) is a link for markdown-it: an inline
+ * link (`[text](url)`), or a reference link (`[text][label]`, `[text][]`, `[text]`) whose label a definition
+ * in the document holds.
+ */
+function isMarkdownLink(state: EditorState, link: SyntaxNode): boolean {
+  // The link's marks are `[`, `]`, and `(` … `)` for an inline link.
+  const close = link.getChildren('LinkMark')[1]
+  if (!close) return false
+  const after = close.nextSibling
+  if (after?.name === 'LinkMark') return true
+  const full = after?.name === 'LinkLabel' && after.to - after.from > 2
+  const label = full ? state.sliceDoc(after.from + 1, after.to - 1) : state.sliceDoc(link.from + 1, close.from)
+  return referenceLabels(state).has(normalizeLabel(label))
+}
+
+/** A reference label as markdown-it compares it (`normalizeReference`): trimmed, spaces collapsed, case folded. */
+function normalizeLabel(label: string): string {
+  return label.trim().replace(/\s+/g, ' ').toLowerCase().toUpperCase()
+}
+
+/** Block nodes that hold other blocks, among them link reference definitions. */
+const DEFINITION_CONTAINERS: Record<string, true> = {
+  Document: true,
+  Blockquote: true,
+  BulletList: true,
+  OrderedList: true,
+  ListItem: true,
+}
+
+/** The last `referenceLabels` result per syntax tree, with the document it was computed for. */
+const labelsByTree = new WeakMap<Tree, { doc: Text; labels: Set<string> }>()
+
+/**
+ * The normalized labels of the link reference definitions (`[label]: url`) in the document. One walk over its
+ * blocks, entering only blocks that hold blocks; kept per tree, as `detailsConstructs` is.
+ */
+function referenceLabels(state: EditorState): Set<string> {
+  const tree = syntaxTree(state)
+  const cached = labelsByTree.get(tree)
+  if (cached?.doc === state.doc) return cached.labels
+  const labels = new Set<string>()
+  tree.iterate({
+    enter(node) {
+      if (node.name === 'LinkReference') {
+        const label = node.node.getChild('LinkLabel')
+        if (label) labels.add(normalizeLabel(state.sliceDoc(label.from + 1, label.to - 1)))
+      }
+      return DEFINITION_CONTAINERS[node.name] === true
+    },
+  })
+  labelsByTree.set(tree, { doc: state.doc, labels })
+  return labels
 }
 
 /** A top-level details construct: its full lines, from the `<details>` line start to the `</details>` line end. */
