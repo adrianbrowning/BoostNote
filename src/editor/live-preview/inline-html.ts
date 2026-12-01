@@ -1,29 +1,22 @@
 import { syntaxTree } from '@codemirror/language'
 import type { EditorState, Text } from '@codemirror/state'
-import type { SyntaxNode, Tree } from '@lezer/common'
+import type { SyntaxNode } from '@lezer/common'
 import type { Token } from 'markdown-it'
 
 import { HTML_POLICY } from '../../shared/html-policy.ts'
 import { type NoteDefinitions, readDefinitions, readInline } from '../render/fragment.ts'
+import { perState, perTree } from './memo.ts'
 import { selectionTouches } from './selection.ts'
-
-/** The last `inlineHtmlSpans` result per syntax tree, with the document it was computed for. */
-const spansByTree = new WeakMap<Tree, { doc: Text; spans: InlineSpan[] }>()
-/** The last `revealedInlineSpans` result per state. */
-const revealedByState = new WeakMap<EditorState, InlineSpan[]>()
 
 /**
  * The inline HTML spans of the note's top-level paragraphs and headings, in document order (`blockInlineSpans`).
- * They depend only on the document and its syntax tree, so they are kept per tree: a selection-only transaction,
- * or the marker plugin after the state field, gets them without a new scan.
+ * They depend only on the document and its syntax tree, so they are kept per tree (`perTree`): a selection-only
+ * transaction, or the marker plugin after the state field, gets them without a new scan.
  */
-export function inlineHtmlSpans(state: EditorState): readonly InlineSpan[] {
-  const tree = syntaxTree(state)
-  const cached = spansByTree.get(tree)
-  if (cached?.doc === state.doc) return cached.spans
+export const inlineHtmlSpans: (state: EditorState) => readonly InlineSpan[] = perTree((state) => {
   const spans: InlineSpan[] = []
   const readings = new Map<string, BlockReading>()
-  const cursor = tree.cursor()
+  const cursor = syntaxTree(state).cursor()
   if (cursor.firstChild()) {
     do {
       if (INLINE_HTML_PARENTS[cursor.name]) {
@@ -32,23 +25,16 @@ export function inlineHtmlSpans(state: EditorState): readonly InlineSpan[] {
     } while (cursor.nextSibling())
   }
   lastReadings = { key: definitionsByDoc.get(state.doc)?.key, readings }
-  spansByTree.set(tree, { doc: state.doc, spans })
   return spans
-}
+})
 
 /**
- * The inline HTML spans that the selection touches, in document order (the same objects as in `inlineHtmlSpans`):
- * each shows its exact source, with no widget and no hidden marker in it. Kept per state, so the state field and
- * the marker plugin share one result.
+ * The inline HTML spans that the selection touches, in document order: each shows its exact source, with no widget
+ * and no hidden marker in it. Kept per state (`perState`), so the state field and the marker plugin share one result.
  */
-export function revealedInlineSpans(state: EditorState): readonly InlineSpan[] {
-  let revealed = revealedByState.get(state)
-  if (!revealed) {
-    revealed = inlineHtmlSpans(state).filter((span) => selectionTouches(state, span.from, span.to))
-    revealedByState.set(state, revealed)
-  }
-  return revealed
-}
+export const revealedInlineSpans: (state: EditorState) => readonly InlineSpan[] = perState((state) =>
+  inlineHtmlSpans(state).filter((span) => selectionTouches(state, span.from, span.to)),
+)
 
 /** Top-level blocks whose inline HTML renders: paragraphs and headings. */
 const INLINE_HTML_PARENTS: Record<string, true> = {

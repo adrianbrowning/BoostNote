@@ -59,6 +59,7 @@ export function buildMarkerDecorations(
     }
   }
 
+  const revealedConstructAt = rangeHolding(revealed)
   const revealedSpanAt = rangeHolding(revealedSpans)
   syntaxTree(state).iterate({
     from,
@@ -66,8 +67,7 @@ export function buildMarkerDecorations(
     enter(ref) {
       const node = ref.node
       const name = node.name
-      if (revealed.some((construct) => node.from >= construct.from && node.to <= construct.to)) return false
-      if (revealedSpanAt(node)) return false
+      if (revealedConstructAt(node) || revealedSpanAt(node)) return false
 
       const heading = HEADING_LEVEL.exec(name)
       if (heading) {
