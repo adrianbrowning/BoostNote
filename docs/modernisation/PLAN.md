@@ -182,7 +182,7 @@ returns `{ view, setDoc(doc, { preserveSelection }), setReadOnly, setTheme, focu
   not navigate.
   `tests/e2e/live-preview-html.spec.ts` runs the sanitizer parity corpus in Chromium against sanitize-html.
 - **Inline HTML widget.** In a top-level paragraph or heading (ATX or setext), `inlineHtmlSpans`
-  (`live-preview/blocks.ts`) finds the spans an `InlineHtmlWidget` replaces (`blockInlineSpans` per block), with
+  (`live-preview/inline-html.ts`) finds the spans an `InlineHtmlWidget` replaces (`blockInlineSpans` per block), with
   these rules and no others; other inline HTML stays source, which is safe. Only HTML's phrasing (inline) tags of
   `HTML_POLICY.allowedTags` pair (`a`, `abbr`, `b`, `br`, `code`, `del`, `em`, `i`, `img`, `input`, `ins`, `kbd`,
   `mark`, `q`, `s`, `small`, `span`, `strong`, `sub`, `sup`, `u`, `var`, `wbr` and the like); a block-level tag in

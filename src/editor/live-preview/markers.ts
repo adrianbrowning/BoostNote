@@ -3,13 +3,9 @@ import type { EditorState, Range } from '@codemirror/state'
 import { Decoration, type DecorationSet, type EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view'
 import type { SyntaxNode } from '@lezer/common'
 
-import {
-  type DetailsConstruct,
-  type DocRange,
-  rangeHolding,
-  revealedConstructs,
-  revealedInlineSpans,
-} from './blocks.ts'
+import { type DetailsConstruct, revealedConstructs } from './blocks.ts'
+import { revealedInlineSpans } from './inline-html.ts'
+import { type DocRange, rangeHolding } from './ranges.ts'
 import { editorFocused, selectionTouches } from './selection.ts'
 import { BulletWidget } from './widgets.ts'
 

@@ -6,7 +6,8 @@ import { describe, expect, it } from 'vitest'
 
 import { editorHost } from '../../src/editor/config.ts'
 import { markdownSupport } from '../../src/editor/language.ts'
-import { buildPreviewWidgets, heldBlockReadings, previewWidgets } from '../../src/editor/live-preview/blocks.ts'
+import { buildPreviewWidgets, previewWidgets } from '../../src/editor/live-preview/blocks.ts'
+import { heldBlockReadings } from '../../src/editor/live-preview/inline-html.ts'
 import { buildMarkerDecorations, livePreviewMarkers } from '../../src/editor/live-preview/markers.ts'
 import { editorFocusTracking, setEditorFocused } from '../../src/editor/live-preview/selection.ts'
 import {
