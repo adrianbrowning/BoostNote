@@ -15,6 +15,7 @@ import { selectionTouches } from './selection.ts'
  */
 export const inlineHtmlSpans: (state: EditorState) => readonly InlineSpan[] = perTree((state) => {
   const spans: InlineSpan[] = []
+  freshReadings = 0
   const readings = new Map<string, BlockReading>()
   const cursor = syntaxTree(state).cursor()
   if (cursor.firstChild()) {
@@ -314,6 +315,14 @@ export function heldBlockReadings(): number {
   return lastReadings.readings.size
 }
 
+/** How many block readings the last `inlineHtmlSpans` pass made afresh, as the pass before held none for the block. */
+let freshReadings = 0
+
+/** How many blocks the last pass read with markdown-it: those whose reading it could not take from the pass before. */
+export function freshBlockReadings(): number {
+  return freshReadings
+}
+
 /**
  * markdown-it's reading of `source`, the inline source of a block of the document, with the document's link
  * reference and footnote definitions (`readDefinitions`, read once per document). It joins `readings`, the
@@ -328,6 +337,7 @@ function readBlock(state: EditorState, source: string, readings: Map<string, Blo
   }
   let reading = readings.get(source) ?? (lastReadings.key === note.key ? lastReadings.readings.get(source) : undefined)
   if (!reading) {
+    freshReadings++
     const tokens = readInline(source, { definitions: note.definitions })
     const html = new Map<number, number>()
     tokens.forEach((token, index) => {
