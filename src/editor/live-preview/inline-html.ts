@@ -421,7 +421,10 @@ function holdsHtmlOrFootnote(tokens: Token[]): boolean {
   )
 }
 
-/** Whether `a` and `b` hold the same tokens, as markdown-it renders them: their nesting level aside. */
+/**
+ * Whether `a` and `b` hold the same tokens, as markdown-it renders them; `level` aside, as a pair's tokens sit deeper
+ * in the block (inside a link or emphasis) than in its source read alone.
+ */
 function sameTokens(a: Token[], b: Token[]): boolean {
   return (
     a.length === b.length &&

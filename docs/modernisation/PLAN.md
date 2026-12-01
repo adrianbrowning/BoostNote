@@ -181,74 +181,23 @@ returns `{ view, setDoc(doc, { preserveSelection }), setReadOnly, setTheme, focu
   the editor. Mod-click on a link (in the summary too) goes through `onOpenLink`; a plain click on a link does
   not navigate.
   `tests/e2e/live-preview-html.spec.ts` runs the sanitizer parity corpus in Chromium against sanitize-html.
-- **Inline HTML widget.** In a top-level paragraph or heading (ATX or setext), `inlineHtmlSpans`
-  (`live-preview/inline-html.ts`) finds the spans an `InlineHtmlWidget` replaces (`blockInlineSpans` per block), with
-  these rules and no others; other inline HTML stays source, which is safe. Only HTML's phrasing (inline) tags of
-  `HTML_POLICY.allowedTags` pair (`a`, `abbr`, `b`, `br`, `code`, `del`, `em`, `i`, `img`, `input`, `ins`, `kbd`,
-  `mark`, `q`, `s`, `small`, `span`, `strong`, `sub`, `sup`, `u`, `var`, `wbr` and the like); a block-level tag in
-  a paragraph (`See <div>a</div> here`, a mid-line `<table>`, `<details>` or `<hr>`) counts as a tag off the
-  allow-list, so it stays source, as top-level block HTML is the block widgets' work. Tags pair only with
-  `HTMLTag` siblings of the same inline parent: the block itself, or an `Emphasis`, `StrongEmphasis`,
-  `Strikethrough` or `Link` in it (`**Press <kbd>Ctrl</kbd>**` and `[<img src="badge.svg">](…)` render;
-  `*a <kbd>K* </kbd>` is source). Each of HTML's void elements among those tags (`br`, `img`, `input`, `wbr`) is a
-  span on its own. A tag's name is read as lezer reads it (`[a-z][\w-]*`), so `<b_x>` is no `b`. An allowed
-  closing tag pairs with the innermost unmatched opening tag of its name in its parent, as HTML nests them (each
-  parent keeps a stack of open positions per name), so `<span>a <span>b</span> c</span>` is one span and in
-  `<b>x <b>y</b>` only `<b>y</b>` is. A pair stays source when anything between its tags, in its parent or a
-  parent inside it, is a tag off the allow-list (`<script>`, `<blink>`), a closing tag with no opening tag, an
-  opening tag left unmatched (when the closing tag pairs, open tags after its opener are dropped, so tags never
-  pair across it and mis-nested tags such as `<b>a <i>b</b> c</i>` stay source; an opening tag still open when
-  its parent ends counts the same), a pair that stays source, or any other node whose source holds a `<`: every
-  node that is not an inline parent, an `Image`, an `HTMLTag` (the tag rules apply to it), a code span
-  (`InlineCode`) or a backslash escape (`Escape`), which markdown-it escapes. That one rule covers a comment, a
-  processing instruction and HTML that lezer keeps opaque but markdown-it reads, as in a superscript
-  (`^a<!--c-->b^`) or subscript (`~<script>x</script>~`) run. In an image, any node whose source holds a `<` (code
-  spans and escapes excepted) keeps the pair as source (alt text drops HTML; tags there never pair). An unmatched
-  tag, a tag off the allow-list, a comment and inline HTML in a blockquote or list item stay source.
-  A pair then renders only when markdown-it agrees with lezer's tree on it (`spanRendering`, checked only for
-  pairs that no pushed pair holds, so a pair inside one that markdown-it disagrees with stays source too; a pair
-  inside one that stays source for other reasons is checked on its own and can render, as `<i>b</i>` in
-  `<b>a <i>b</i> <!--c--></b>`). markdown-it (with the export's configuration) reads the block's inline source
-  once, with the note's link reference and footnote definitions in `env` (`readDefinitions`: markdown-it's block
-  rules over the whole note, once per document); each of its top-level `html_inline` tokens records where it
-  starts (`meta.from`). Both tags of the pair must be `html_inline` tokens at their places, every `html_inline`
-  token between them must start at an `HTMLTag` of lezer's tree, no image between them may hold an `html_inline`
-  token in its label, no `footnote_ref` token may lie between them, also in an image label, and the tokens from
-  the first tag to the last must equal those markdown-it reads from the pair's source alone, as the widget renders
-  it, with linkify on or else off. So a pair inside a footnote reference label (`[^<b>n</b>]` with a
-  `[^<b>n</b>]: …` definition, where markdown-it reads no HTML) stays source, and so do a pair that holds a
-  reference link (`<b>[x][r]</b>` with an `[r]: …` definition), which needs the note's definitions, a pair that
-  holds any footnote reference (`<b>[^n]</b>` with a `[^n]: …` definition, or an inline footnote as in
-  `Text ^[first] <b>^[second]</b>`), which markdown-it numbers across the note, and a pair that holds HTML
-  markdown-it reads where lezer's tree has no tag, such as a lowercase declaration (`<!doctype x>`; lezer reads a
-  declaration only as `<![A-Z]…>`), in its text or in an image label. A span that agrees only with linkify off
-  renders with `linkify: false` (a second markdown-it instance, built once with linkify off by the same setup
-  function, so no render changes the options of the other): markdown-it reads it inside a link, the text of a
-  Markdown link or text between an `<a …>` and its `</a>`, where it turns no URL into a link of its own. That
-  follows markdown-it's links, not lezer's `Link` nodes: `[<b>https://a.dev</b>](https://b.dev)` shows one link,
-  to `b.dev`, as do `[<b>https://a.dev</b> [beta]](https://b.dev)` with no `[beta]` definition and a link whose
-  destination markdown-it refuses (`javascript:`) but whose text a definition holds, which markdown-it reads as a
-  shortcut reference; `[<b>https://a.dev</b>]` with no definition keeps its autolink, as in the export.
-  Only the outermost span renders. One non-recursive pass over each block's inline tree (`TreeCursor.iterate`,
-  each tag pushed and popped once, each other node's source read once, no rescans), linear in its length; for a
-  block with a pair, markdown-it then reads its inline source once and the source of each outermost span at most
-  twice. Each pass keeps those readings by the block's inline source and the definitions they were read with, and
-  the next pass takes a block an edit left unchanged from them instead of reading it again; it keeps only the
-  readings of its own blocks, so a paragraph's source from before a keystroke drops after one pass. The spans
-  depend only on the document and its syntax tree, so they are kept per tree, and the revealed
-  ones per state (`revealedInlineSpans`, the one place the reveal rule lives): a selection-only transaction
-  scans no block again, and the state field and the marker plugin share one result, which the plugin takes once
-  per rebuild rather than once per visible range. The widget is `renderMarkdownFragment` with `inline: true` of
-  the span's source (only markdown-it's inline token renders, so an inline footnote shows its reference and no
-  footnotes section), with relative images through `resolveAssetUrl` and `idPrefix: 'user-content-'`, in a
-  `cm-lp-rendered` span (`renderNoteHtml`, which the details widget shares), so a plain click on a link in it
-  does not navigate. The span has normal white-space, so a soft line break in it reads as a space, as in the
-  export, and its images keep to the text column; it reports its `<br>` tags and hard breaks as `lineBreaks`, so
-  CodeMirror's height map estimates a line it has not drawn yet. Keys (`kbd`), code and highlights (`mark`) get
-  the same style in every widget that renders note HTML.
-  While the selection touches the span itself its exact source shows (a cursor elsewhere in its paragraph keeps
-  it rendered): no marker inside it is hidden and no inner widget is built, though a link or heading around it
-  still styles it; a click on it puts the cursor there. An unfocused editor renders it under the cursor too.
+- **Inline HTML widget.** In a top-level paragraph or heading (ATX or setext), an allow-listed phrasing tag pair
+  (`<kbd>Ctrl</kbd>`, `<sub>2</sub>`, `<b>`, `<span>`, …) or void tag (`<br>`, `<img>`, `<input>`, `<wbr>`) in the
+  same inline parent (the block, or bold, italic, strikethrough or link text in it) becomes an `InlineHtmlWidget`
+  when markdown-it agrees with lezer's tree on it; only the outermost span renders. Block-level tags written in a
+  line, tags off the allow-list, unmatched tags, comments, HTML in a blockquote or list item, and pairs that hold
+  HTML the two parsers may read differently, a reference link or a footnote reference stay source, which is safe.
+  `inlineHtmlSpans` (`live-preview/inline-html.ts`) finds the spans; the JSDoc of `blockInlineSpans` and
+  `spanRendering` there is the one place that holds the exact rules. The widget renders the span's source with
+  `renderMarkdownFragment` (`inline: true`), relative images through `resolveAssetUrl`, `idPrefix: 'user-content-'`
+  and linkify off where markdown-it reads the span inside a link, in a `cm-lp-rendered` span (`renderNoteHtml`,
+  shared with the details widget), so a plain click on a link in it does not navigate. A last line break that ends
+  the span's source line is left out, as the source line break already ends the line. While the selection touches
+  the span its exact source shows, with no marker hidden and no inner widget built in it; a cursor elsewhere in its
+  paragraph keeps it rendered, and an unfocused editor renders it under the cursor too. The spans are kept per
+  syntax tree and the revealed ones per state (`live-preview/memo.ts`), and each pass takes markdown-it's reading
+  of a block an edit left unchanged from the pass before, so a keystroke reads only the edited block again and a
+  selection-only change scans no block.
 - **Syntax.** GFM via `@lezer/markdown` plus a small math extension (`syntax/math.ts`); `$5 and $6`
   stays text. Fenced code highlights with `@codemirror/language-data`, loaded on first use.
 - **Mermaid** is imported on first diagram (`render/mermaid.ts`), `securityLevel: 'strict'`, theme

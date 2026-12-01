@@ -142,6 +142,6 @@ test.describe('inline HTML', () => {
     expect(await key.evaluate((element) => element.localName)).toBe('kbd')
     await key.click()
     await expect(editor.getByText('Ctrl', { exact: true })).toHaveCount(0)
-    await expect.poll(() => editor.locator('.cm-line').allTextContents()).toContain('Press <kbd>Ctrl</kbd> to start.')
+    await expect(editor.getByText('Press <kbd>Ctrl</kbd> to start.', { exact: true })).toBeVisible()
   })
 })
