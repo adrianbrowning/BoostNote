@@ -62,6 +62,24 @@ describe('inline HTML widgets', () => {
     expect(breaks('x <span>a<br>b<br/>c  \nd `<br>`</span> y')).toEqual([3])
   })
 
+  it('leaves out a last line break that ends its source line, as the source line break already ends the line', () => {
+    const rendered = (doc: string) =>
+      decorationList(buildPreviewWidgets(markdownState(`${doc}\n\n‸`))).map((range) => {
+        const widget = range.value.spec.widget as InlineHtmlWidget
+        return { text: doc.slice(range.from, range.to), lineBreaks: widget.lineBreaks, trailing: widget.trailingBreak }
+      })
+    expect(rendered('line one<br>\nline two')).toEqual([{ text: '<br>', lineBreaks: 0, trailing: true }])
+    expect(rendered('last line<br>')).toEqual([{ text: '<br>', lineBreaks: 0, trailing: true }])
+    expect(rendered('x <b>a<br></b>\nnext')).toEqual([{ text: '<b>a<br></b>', lineBreaks: 0, trailing: true }])
+    expect(rendered('x <b>*a<br>*</b>\nnext')).toEqual([{ text: '<b>*a<br>*</b>', lineBreaks: 0, trailing: true }])
+    expect(rendered('x <b>a<br>b<br></b>\nnext')).toEqual([
+      { text: '<b>a<br>b<br></b>', lineBreaks: 1, trailing: true },
+    ])
+    expect(rendered('a<br>b')).toEqual([{ text: '<br>', lineBreaks: 1, trailing: false }])
+    expect(rendered('x <b>a<br>b</b>\nnext')).toEqual([{ text: '<b>a<br>b</b>', lineBreaks: 1, trailing: false }])
+    expect(rendered('x <b>a<br></b> y')).toEqual([{ text: '<b>a<br></b>', lineBreaks: 1, trailing: false }])
+  })
+
   it('keeps the outermost span when allow-listed tags nest', () => {
     expect(inline('x <b>a <i>b</i> c</b> y\n\n‸')).toEqual([
       { inline: true, block: false, text: '<b>a <i>b</i> c</b>' },

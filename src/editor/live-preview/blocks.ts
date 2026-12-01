@@ -137,7 +137,7 @@ export function buildPreviewWidgets(state: EditorState): DecorationSet {
   for (const span of spans) {
     if (revealedSpanAt(span) || spanConstruct(span)) continue
     const source = doc.sliceString(span.from, span.to)
-    const widget = new InlineHtmlWidget(source, host.resolveAssetUrl, span.linkify, span.lineBreaks)
+    const widget = new InlineHtmlWidget(source, host.resolveAssetUrl, span.linkify, span.lineBreaks, span.trailingBreak)
     decorations.push(Decoration.replace({ widget }).range(span.from, span.to))
   }
   /** Nodes inside a span are under its widget or, while the selection touches it, its exact source. */

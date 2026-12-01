@@ -126,8 +126,14 @@ interface SpanRendering {
    * of a Markdown link, or between an `<a …>` and its `</a>`), where it turns no URL into a link of its own.
    */
   linkify: boolean
-  /** How many line breaks the rendered span holds: its `<br>` tags and hard breaks. */
+  /** How many line breaks the rendered span shows: its `<br>` tags and hard breaks, less a `trailingBreak`. */
   lineBreaks: number
+  /**
+   * Whether the span's last line break, with only closing tags after it, ends its source line (the block's text goes
+   * on on the next line, or ends there). The source line break already ends the line, so the widget leaves that
+   * break out: shown too, it would add a blank line that the export does not show.
+   */
+  trailingBreak: boolean
 }
 
 /** A tag pair or void tag of lezer's tree: from its `<` to its last `>`; `close` is where its last tag starts. */
@@ -357,7 +363,7 @@ function readBlock(state: EditorState, source: string, readings: Map<string, Blo
  * an image never pair), no `footnote_ref` token may lie between them, also in an image label (a reference or an
  * inline `^[…]` footnote, which markdown-it numbers across the note), and the tokens from its first tag to its
  * last must be those markdown-it reads from the pair's source alone, as the widget renders it: with linkify on,
- * or else with linkify off.
+ * or else with linkify off. A last line break that ends the pair's source line is a `trailingBreak`.
  */
 function spanRendering(
   reading: BlockReading,
@@ -386,10 +392,20 @@ function spanRendering(
       const text = source.text.slice(from, to)
       const linkify = [true, false].find((on) => sameTokens(inside, readInline(text, { linkify: on })))
       if (linkify !== undefined) {
-        const lineBreaks = inside.filter(
-          (token) => token.type === 'hardbreak' || (token.type === 'html_inline' && /^<br[\s/>]/i.test(token.content)),
-        ).length
-        result = { linkify, lineBreaks }
+        let lineBreaks = 0
+        let lastBreak = -1
+        inside.forEach((token, index) => {
+          if (token.type === 'hardbreak' || (token.type === 'html_inline' && /^<br[\s/>]/i.test(token.content))) {
+            lineBreaks++
+            lastBreak = index
+          }
+        })
+        let trailingBreak = lastBreak >= 0 && (to === source.text.length || source.text.charAt(to) === '\n')
+        for (let index = lastBreak + 1; trailingBreak && index < inside.length; index++) {
+          const token = inside[index] as Token
+          trailingBreak = token.nesting === -1 || (token.type === 'html_inline' && token.content.startsWith('</'))
+        }
+        result = { linkify, lineBreaks: trailingBreak ? lineBreaks - 1 : lineBreaks, trailingBreak }
       }
     }
   }

@@ -275,14 +275,16 @@ export class InlineHtmlWidget extends WidgetType {
   /**
    * `linkify`: whether the span renders with linkify on; off where markdown-it reads the span inside a link in the
    * note (`inlineHtmlSpans`), where it turns no URL into a link of its own. `breaks`: how many line breaks the
-   * rendered span holds (its `<br>` tags and hard breaks), which CodeMirror's height map needs for a line not drawn
-   * yet (`lineBreaks`).
+   * rendered span shows (its `<br>` tags and hard breaks, less a trailing one), which CodeMirror's height map needs
+   * for a line not drawn yet (`lineBreaks`). `trailingBreak`: whether the span's last line break ends its source
+   * line; the widget leaves it out, as the source line break already ends the line.
    */
   constructor(
     readonly source: string,
     readonly resolveAssetUrl: (relPath: string) => string,
     readonly linkify: boolean,
     readonly breaks: number,
+    readonly trailingBreak: boolean,
   ) {
     super()
   }
@@ -291,15 +293,21 @@ export class InlineHtmlWidget extends WidgetType {
   }
   eq(other: InlineHtmlWidget): boolean {
     return (
-      other.source === this.source && other.resolveAssetUrl === this.resolveAssetUrl && other.linkify === this.linkify
+      other.source === this.source &&
+      other.resolveAssetUrl === this.resolveAssetUrl &&
+      other.linkify === this.linkify &&
+      other.trailingBreak === this.trailingBreak
     )
   }
   toDOM(view: EditorView): HTMLElement {
-    return renderNoteHtml(view, 'span', 'cm-lp-inline-html', this.source, {
+    const wrap = renderNoteHtml(view, 'span', 'cm-lp-inline-html', this.source, {
       resolveAssetUrl: this.resolveAssetUrl,
       inline: true,
       linkify: this.linkify,
     })
+    const breaks = this.trailingBreak ? wrap.querySelectorAll('br') : undefined
+    breaks?.[breaks.length - 1]?.remove()
+    return wrap
   }
   ignoreEvent(): boolean {
     return false

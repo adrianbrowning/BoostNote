@@ -737,6 +737,19 @@ describe('inline HTML widget', () => {
     expect(parent.querySelector('.cm-lp-inline-html a')?.id).toBe('user-content-boostnote')
   })
 
+  it('renders no <br> for a line break that ends its source line, so the next line follows with no blank line', () => {
+    const { parent } = mount('line one<br>\nline two\n\nx <b>a<br></b>\nnext\n\nmid<br>line')
+    const breaks = [...parent.querySelectorAll('.cm-lp-inline-html')].map((widget) => ({
+      text: widget.textContent,
+      breaks: widget.querySelectorAll('br').length,
+    }))
+    expect(breaks).toEqual([
+      { text: '', breaks: 0 },
+      { text: 'a', breaks: 0 },
+      { text: '', breaks: 1 },
+    ])
+  })
+
   it('renders the span again when an edit elsewhere turns its linkify off', () => {
     const { editor, parent } = mount('See [<b>https://x.dev/a</b>]')
     const links = () => [...parent.querySelectorAll('.cm-lp-inline-html a[href]')].map((a) => a.getAttribute('href'))
