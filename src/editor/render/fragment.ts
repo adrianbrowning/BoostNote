@@ -9,7 +9,7 @@ export interface FragmentOptions {
   resolveAssetUrl(path: string): string
   /** Prefix for every kept id and `#…` link (see `SanitizeHooks.idPrefix`); unset, ids stay as written. */
   idPrefix?: string
-  /** Render `source` as inline content (markdown-it `renderInline`): no paragraph or other block around it. */
+  /** Render `source` as inline content: markdown-it's inline token alone (from `parseInline`), with no paragraph or other block around it and no footnotes section after it — `renderInline` would also render an inline footnote's footnotes section. */
   inline?: boolean
   /**
    * `false` renders with linkify off, as markdown-it renders text inside a link (the text of a Markdown link, or
