@@ -1,0 +1,146 @@
+// @vitest-environment happy-dom
+import type { EditorState } from '@codemirror/state'
+import { afterEach, describe, expect, it } from 'vitest'
+
+import type { LivePreviewEditor } from '../../src/editor/index.ts'
+import { buildPreviewWidgets } from '../../src/editor/live-preview/blocks.ts'
+import { editorFocusTracking } from '../../src/editor/live-preview/selection.ts'
+import { HtmlBlockWidget, ImageWidget } from '../../src/editor/live-preview/widgets.ts'
+import { decorationList, growthRatio, hidden, markdownState, mountEditor, widgets } from './helpers.ts'
+
+const DIV = '<div align="center">\n\n**Centered**\n\n</div>'
+const P = '<p>Hello</p>'
+const TABLE = '<table><tr><td>x</td></tr></table>'
+const IMG = '<img src="images/a.png" alt="a">'
+
+const texts = (doc: string) => widgets(doc).map((item) => item.text)
+
+describe('HTML block widgets', () => {
+  it.each([DIV, P, TABLE, IMG])('renders %j as one block widget over its full lines', (block) => {
+    const found = widgets(`Intro\n\n${block}\n\nafter‸`)
+    expect(found).toHaveLength(1)
+    expect(found[0]).toMatchObject({ block: true, text: block })
+    expect(found[0]?.widget).toBeInstanceOf(HtmlBlockWidget)
+    expect(found[0]?.widget).toMatchObject({ source: block })
+  })
+
+  it.each([
+    '<script>alert(1)</script>',
+    '<style>p{}</style>',
+    '<iframe src="https://x"></iframe>',
+    '<div>\n\nbody',
+    '<!-- c -->',
+    '> <div>\n>\n> x\n>\n> </div>',
+    '> <div>x</div>',
+    '- <div>x</div>',
+  ])('keeps %j as source', (block) => {
+    expect(widgets(`${block}\n\nafter‸`)).toEqual([])
+  })
+
+  it('shows the source while the cursor is on any line of the div construct', () => {
+    const doc = `Intro\n\n${DIV}\n\nafter`
+    let lineStart = doc.indexOf('<div')
+    for (const line of DIV.split('\n')) {
+      const lineEnd = lineStart + line.length
+      for (const pos of new Set([lineStart, lineEnd])) {
+        expect(widgets(`${doc.slice(0, pos)}‸${doc.slice(pos)}`), `cursor at ${pos} on line ${line}`).toEqual([])
+      }
+      lineStart = lineEnd + 1
+    }
+    expect(texts(`${doc}‸`)).toEqual([DIV])
+  })
+
+  it('renders the div construct under the cursor while the editor is unfocused', () => {
+    const state = markdownState(DIV.replace('Centered', 'Cen‸tered'), editorFocusTracking)
+    const found = decorationList(buildPreviewWidgets(state))
+    expect(found.map((range) => state.sliceDoc(range.from, range.to))).toEqual([DIV])
+    expect(found[0]?.value.spec.widget).toBeInstanceOf(HtmlBlockWidget)
+  })
+
+  it('builds no inner widget and hides no marker in a div construct the cursor touches', () => {
+    const doc = '<div>‸\n\n![a](a.png) **bold**\n\n</div>'
+    expect(widgets(doc)).toEqual([])
+    expect(hidden(doc)).toEqual([])
+    const shown = widgets(`${doc.replace('‸', '')}\n\nafter‸`)
+    expect(shown.filter((item) => item.widget instanceof ImageWidget)).toEqual([])
+  })
+
+  it('counts nested tags of the opening element and ends at its matching closing tag', () => {
+    const nested = '<div>\n\n<div>\n\ninner\n\n</div>\n\nouter\n\n</div>'
+    expect(texts(`${nested}\n\nafter‸`)).toEqual([nested])
+    // The outer <div> is never closed: only the inner construct renders, as for details.
+    expect(texts('<div>\n\n<div>\n\ninner\n\n</div>\n\nafter‸')).toEqual(['<div>\n\ninner\n\n</div>'])
+  })
+
+  it('renders details inside a div and a div inside details as one outer widget', () => {
+    const details = '<details>\n<summary>S</summary>\n\nbody\n\n</details>'
+    const divOuter = `<div>\n\n${details}\n\n</div>`
+    expect(texts(`${divOuter}\n\nafter‸`)).toEqual([divOuter])
+    const detailsOuter = `<details>\n<summary>S</summary>\n\n${DIV}\n\n</details>`
+    expect(texts(`${detailsOuter}\n\nafter‸`)).toEqual([detailsOuter])
+  })
+
+  it('counts only the note’s own p tags, not the paragraphs markdown-it writes around blocks', () => {
+    // markdown-it writes `<h2>` around the heading, not `<p>`: the `</p>` that closes the construct is the last line.
+    const doc = '<p>\n<b title="x\n\n## Head\n\n</p>'
+    expect(texts(`${doc}\n\nafter‸`)).toEqual([doc])
+    const paragraph = '<p>\n\nHello\n\n</p>'
+    expect(texts(`${paragraph}\n\nafter‸`)).toEqual([paragraph])
+  })
+
+  /** A state for `doc` whose whole parse is in its field. */
+  const parsed = (doc: string) => markdownState(doc).update({}).state
+  const widgetTexts = (state: EditorState) =>
+    decorationList(buildPreviewWidgets(state)).map((range) => state.sliceDoc(range.from, range.to))
+
+  it('builds widgets after thousands of unmatched <div> blocks in linear time', () => {
+    const results: Record<number, string[]> = {}
+    const ratio = growthRatio(
+      (size) => ({ size, state: parsed(`${'<div>\n\n'.repeat(size)}${DIV}\n\nafter`) }),
+      ({ size, state }) => {
+        results[size] = widgetTexts(state)
+      },
+      1000,
+    )
+    expect(results).toEqual({ 1000: [DIV], 4000: [DIV] })
+    // Linear growth gives about 4 for the 4x input, quadratic about 16.
+    expect(ratio).toBeLessThan(8)
+  })
+
+  it('builds widgets for thousands of constructs of several elements and deep nesting in linear time', () => {
+    const run = `${DIV}\n\n${P}\n\n${TABLE}\n\n${IMG}\n\n`
+    const counts: Record<number, number> = {}
+    const ratio = growthRatio(
+      (size) => ({
+        size,
+        state: parsed(`${run.repeat(size / 4)}${'<div>\n\n'.repeat(size)}${'</div>\n\n'.repeat(size)}after`),
+      }),
+      ({ size, state }) => {
+        counts[size] = widgetTexts(state).length
+      },
+      1000,
+    )
+    expect(counts).toEqual({ 1000: 1001, 4000: 4001 })
+    expect(ratio).toBeLessThan(8)
+  })
+})
+
+describe('HTML block widget in a mounted editor', () => {
+  let editor: LivePreviewEditor | undefined
+  afterEach(() => {
+    editor?.destroy()
+    editor = undefined
+  })
+
+  it('renders the div’s Markdown, the raw table’s cell and the img through resolveAssetUrl', () => {
+    const mounted = mountEditor(`${DIV}\n\n${TABLE}\n\n${IMG}\n\nend`, {
+      resolveAssetUrl: (relPath) => `asset:${relPath}`,
+    })
+    editor = mounted.editor
+    const { parent } = mounted
+    expect(parent.querySelectorAll('.cm-lp-html-block')).toHaveLength(3)
+    expect(parent.querySelector('.cm-lp-html-block div strong')?.textContent).toBe('Centered')
+    expect(parent.querySelector('.cm-lp-html-block table td')?.textContent).toBe('x')
+    expect(parent.querySelector('.cm-lp-html-block img')?.getAttribute('src')).toBe('asset:images/a.png')
+  })
+})

@@ -81,3 +81,9 @@ echo "ready"
 ```
 
 </details>
+
+<div>
+
+Have a **great** trip!
+
+</div>

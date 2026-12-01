@@ -5,6 +5,7 @@ import type { Token } from 'markdown-it'
 
 import { HTML_POLICY } from '../../shared/html-policy.ts'
 import { type NoteDefinitions, readDefinitions, readInline } from '../render/fragment.ts'
+import { VOID_ELEMENTS } from './html-blocks.ts'
 import { perState, perTree } from './memo.ts'
 import { selectionTouches } from './selection.ts'
 
@@ -117,12 +118,8 @@ const PHRASING_TAGS = [
 ]
 /** Tags that an inline span may open: allow-listed phrasing tags. A Set, as the key is a tag name from note text. */
 const INLINE_TAGS = new Set(PHRASING_TAGS.filter((tag) => HTML_POLICY.allowedTags.includes(tag)))
-/** HTML's void elements among `INLINE_TAGS`, each a span on its own. */
-const VOID_TAGS = new Set(
-  ['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr'].filter((tag) =>
-    INLINE_TAGS.has(tag),
-  ),
-)
+/** HTML's void elements (`VOID_ELEMENTS`) among `INLINE_TAGS`, each a span on its own. */
+const VOID_TAGS = new Set([...VOID_ELEMENTS].filter((tag) => INLINE_TAGS.has(tag)))
 /** Inline nodes whose `<` markdown-it escapes as text, so they never hide HTML from a span. */
 const TEXT_SPANS: Record<string, true> = { InlineCode: true, Escape: true }
 

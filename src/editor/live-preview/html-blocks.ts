@@ -1,0 +1,563 @@
+import { syntaxTree } from '@codemirror/language'
+import type { EditorState } from '@codemirror/state'
+import type { SyntaxNodeRef } from '@lezer/common'
+
+import { HTML_POLICY } from '../../shared/html-policy.ts'
+import { perState, perTree } from './memo.ts'
+import { selectionTouches } from './selection.ts'
+
+/**
+ * Elements whose content the browser reads as text up to an end tag of the same name: raw text and RCDATA.
+ * Script and plaintext have their own rules. A Set, as the key is a tag name from note text, which must not
+ * match an inherited property such as `constructor`.
+ */
+const RAW_TEXT = new Set(['style', 'textarea', 'title', 'xmp', 'iframe', 'noembed', 'noframes'])
+
+/** Block and inline nodes that markdown-it writes into its HTML as their source text. */
+const HTML_NODES: Record<string, true> = {
+  HTMLBlock: true,
+  CommentBlock: true,
+  ProcessingInstructionBlock: true,
+  HTMLTag: true,
+  Comment: true,
+  ProcessingInstruction: true,
+}
+/** Nodes whose content markdown-it writes as escaped text, with no markup inside. */
+const TEXT_NODES: Record<string, true> = {
+  FencedCode: true,
+  CodeBlock: true,
+  InlineCode: true,
+  InlineMath: true,
+  BlockMath: true,
+}
+/** Nodes that markdown-it writes with a quoted attribute: targets, heading ids, code classes, checkboxes, KaTeX. */
+const QUOTED_MARKUP: Record<string, true> = {
+  Link: true,
+  Image: true,
+  Autolink: true,
+  ATXHeading1: true,
+  ATXHeading2: true,
+  ATXHeading3: true,
+  ATXHeading4: true,
+  ATXHeading5: true,
+  ATXHeading6: true,
+  SetextHeading1: true,
+  SetextHeading2: true,
+  FencedCode: true,
+  Task: true,
+  InlineMath: true,
+  BlockMath: true,
+}
+/**
+ * Nodes whose HTML element bounds the tags of a construct's element in it. A heading, blockquote or list item
+ * (`element`) closes every element of that name opened in it at its end, and an end tag in it closes one opened
+ * outside when none opened in it is open. A table's cells are scope boundaries (`table`), so tags in a table never
+ * reach outside.
+ */
+const HTML_SCOPES: Record<string, 'element' | 'table'> = {
+  ATXHeading1: 'element',
+  ATXHeading2: 'element',
+  ATXHeading3: 'element',
+  ATXHeading4: 'element',
+  ATXHeading5: 'element',
+  ATXHeading6: 'element',
+  SetextHeading1: 'element',
+  SetextHeading2: 'element',
+  Blockquote: 'element',
+  ListItem: 'element',
+  Table: 'table',
+}
+
+/** Tags whose element a construct may open. A Set, as the key is a tag name from note text. */
+const OPENER_TAGS = new Set(HTML_POLICY.allowedTags)
+/** HTML's void elements, which have no end tag. A Set, as the key is a tag name from note text. */
+export const VOID_ELEMENTS: ReadonlySet<string> = new Set([
+  'area',
+  'base',
+  'br',
+  'col',
+  'embed',
+  'hr',
+  'img',
+  'input',
+  'link',
+  'meta',
+  'source',
+  'track',
+  'wbr',
+])
+
+/** A top-level HTML construct: its full lines, from its opening block's first line start to its last line end. */
+export interface HtmlConstruct {
+  from: number
+  to: number
+}
+
+/**
+ * The HTML constructs that the selection touches, whose exact source shows. Kept per state (`perState`), so the
+ * state field and the marker plugin share one result.
+ */
+export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[] = perState((state) =>
+  htmlConstructs(state).filter((construct) => selectionTouches(state, construct.from, construct.to)),
+)
+
+/**
+ * The top-level HTML constructs in document order: from an HTML block whose text starts with the start tag of an
+ * allow-listed element (`OPENER_TAGS`: `<div align="center">`, `<p>`, `<table>`, `<details open>`, a block
+ * `<img>`) to the block holding its matching end tag, nesting counted. The rules, all that the scan follows; a
+ * note outside them may show as source where the browser would render a widget, which is safe:
+ *
+ * - **Elements.** Each element name that starts an HTML block is scanned on its own, by the rules below for the
+ *   tags of that name only; tags of other names never count. Of the constructs of all names, one inside or
+ *   overlapping an earlier one is left out, so a `<details>` construct inside a `<div>` one is part of the div's
+ *   widget. An HTML block whose first tag is off the allow-list (`<script>`, `<style>`, `<iframe>`) or that starts
+ *   with a comment or an end tag opens no construct, and HTML in a blockquote or list item is no top-level block.
+ * - **Stand-in HTML.** The scan reads one text standing in for markdown-it's HTML: HTML blocks and inline HTML
+ *   as written, `<block>`…`</block>` around every other block (a name off the allow-list: it ends a tag left
+ *   open as markdown-it's block tags do, but is no element of the note), `"">` at the start of markup that
+ *   markdown-it writes with a quoted attribute (`QUOTED_MARKUP`), nothing for a link reference definition, and
+ *   other text with `<`, `>` and `"` blanked, as markdown-it escapes them; code (`TEXT_NODES`) is text. So a
+ *   comment, raw-text element, attribute value or tag left open in one block runs on until that text ends it,
+ *   except that an HTML block met while no top-level element of the scanned name is open starts the scan afresh,
+ *   as the widget renders a construct starting there alone.
+ * - **Tags.** A start or end tag of the scanned name in any case, read as the browser's tokenizer reads tags,
+ *   never inside comments, bogus comments, attribute values or raw text (see `scanTags`). The raw-text elements
+ *   are style, textarea, title, xmp, iframe, noembed and noframes (`RAW_TEXT`, up to an end tag of the same
+ *   name), script (with its escaped states, up to `</script`) and plaintext (to the end).
+ * - **Scopes.** A heading, blockquote or list item (`HTML_SCOPES` `element`) ends every element of the name
+ *   opened in it at its end. A table (`table`) is a wall: tags in it are ignored.
+ * - **Closers.** An end tag closes the innermost open element of its name, in its scope or outside it, and ends
+ *   the scopes opened inside that element, so later tags in them count outside them. With none open it is
+ *   ignored.
+ * - **Constructs.** A construct opens at a top-level element (one opened outside every scope) whose `<` is the
+ *   first character of an HTML block. It ends at the last line of the first block that ends with every
+ *   top-level element of its name opened since then closed, so sections written back to back in one HTML block
+ *   form one construct. When no block end closes them all, a construct whose own end tag came ends at the last
+ *   block that ended with all its sections closed. An unclosed construct and one nested in another are left
+ *   out. A void element (`VOID_ELEMENTS`, such as `<img>` or `<hr>`) has no end tag: a construct it opens ends
+ *   at the block holding its start tag's `>`.
+ *
+ * Every pass is linear in the note length: one iterative walk of the syntax tree builds the stand-in HTML
+ * (`standInHtml`), and one scan per element name that starts an HTML block (at most the allow-list's length) reads
+ * its tags (`elementConstructs`), pushing and popping each open element once. The result depends only on the
+ * document and its syntax tree, so it is kept per tree (`perTree`): a selection-only transaction, or a second
+ * caller for the same state, gets it without a new scan.
+ */
+export const htmlConstructs: (state: EditorState) => readonly HtmlConstruct[] = perTree((state) => {
+  const standIn = standInHtml(state)
+  const { html, blocks } = standIn
+  const restarts = blocks.filter((block) => block.htmlBlock).map((block) => block.start)
+  /** The last line end of each element's construct, by its first line start. */
+  const ends = new Map<number, number>()
+  for (const name of openerNames(html, blocks)) {
+    for (const { from, to } of elementConstructs(standIn, restarts, name)) ends.set(from, to)
+  }
+  const outermost: HtmlConstruct[] = []
+  for (const { from } of blocks) {
+    const to = ends.get(from)
+    if (to !== undefined && from >= (outermost.at(-1)?.to ?? -1)) outermost.push({ from, to })
+  }
+  return outermost
+})
+
+/** The allow-listed names of the start tags that HTML blocks start with, each once. */
+function openerNames(html: string, blocks: readonly StandInBlock[]): Set<string> {
+  const names = new Set<string>()
+  for (const { start, htmlBlock } of blocks) {
+    if (!htmlBlock || html.charAt(start) !== '<') continue
+    let nameTo = start + 1
+    while (nameTo < html.length && !endsTagName(html.charAt(nameTo))) nameTo++
+    const name = html.slice(start + 1, nameTo).toLowerCase()
+    if (OPENER_TAGS.has(name)) names.add(name)
+  }
+  return names
+}
+
+/**
+ * The constructs that `name` opens, outermost only, in document order, by the rules of `htmlConstructs` for the
+ * tags of `name` alone. `restarts` holds where each HTML block starts in `html`.
+ */
+function elementConstructs(
+  { html, blocks, scopes }: StandIn,
+  restarts: readonly number[],
+  name: string,
+): HtmlConstruct[] {
+  const isVoid = VOID_ELEMENTS.has(name)
+  /** Every construct opener in document order, so the constructs come out in order with no sort. */
+  const openers: Pending[] = []
+  /**
+   * The open elements at the scan position, innermost last: scopes and elements of `name`. `end` is where one ends
+   * in `html`: a scope's end, for an element in a scope that scope's end, and for a top-level element never.
+   * `closes` is the index of the element that an end tag here closes, or -1 for none.
+   */
+  type Open = { end: number; table: boolean; closes: number }
+  const stack: Open[] = []
+  /** Number of open top-level elements of `name`. */
+  let depth = 0
+  /**
+   * Constructs whose tags are still open: their first line start, the depth before their opener and, once a
+   * block closed them and opened more, the line end of the last such block; `to` once a block closed them all.
+   */
+  type Pending = { from: number; base: number; fallback?: number; to?: number }
+  const pending: Pending[] = []
+  /** Entries the current block closed, most recently closed last. */
+  const closed: Pending[] = []
+  /** Index in `blocks` of the block the scan is in. */
+  let current = 0
+  /** Ends the current block, whose last line ends at `end`. */
+  const settle = (end: number) => {
+    // Only the opener at a block's start adds an entry, and it comes before any closer in the block, so the
+    // closed entries go back on top in their old order.
+    for (let entry = closed.pop(); entry; entry = closed.pop()) {
+      if (depth <= entry.base) {
+        entry.to = end
+      } else {
+        entry.fallback = end
+        pending.push(entry)
+      }
+    }
+  }
+  /** Moves the scan to the last block that starts at or before `index` of `html`, settling each block it leaves. */
+  const reach = (index: number) => {
+    for (let next = blocks[current + 1]; next && next.start <= index; next = blocks[current + 1]) {
+      settle(blocks[current]?.to ?? 0)
+      current++
+    }
+  }
+  /** Index in `scopes` of the first scope the scan has not entered. */
+  let nextScope = 0
+  const popEnded = (index: number) => {
+    while ((stack.at(-1)?.end ?? Number.POSITIVE_INFINITY) <= index) stack.pop()
+  }
+  /** Moves `stack` to the elements open at `index` of `html`. */
+  const enterScopes = (index: number) => {
+    for (let scope = scopes[nextScope]; scope && scope.start <= index; scope = scopes[++nextScope]) {
+      popEnded(scope.start)
+      const table = scope.kind === 'table'
+      stack.push({ end: scope.end, table, closes: table ? -1 : (stack.at(-1)?.closes ?? -1) })
+    }
+    popEnded(index)
+  }
+  scanTags(
+    html,
+    restarts,
+    () => depth === 0,
+    (start, end, tagName, closing) => {
+      if (tagName !== name) return
+      reach(start)
+      enterScopes(start)
+      const top = stack.at(-1)
+      if (top?.table) return
+      const block = blocks[current]
+      const opener = !closing && block?.htmlBlock && block.start === start ? block : undefined
+      // A tag that the text of another block completes counts in the block holding its `>`.
+      reach(end - 1)
+      if (isVoid) {
+        // No element opens, so the construct is closed with its start tag.
+        if (opener) {
+          const entry = { from: opener.from, base: depth }
+          openers.push(entry)
+          closed.push(entry)
+        }
+      } else if (closing) {
+        const index = top?.closes ?? -1
+        const target = stack[index]
+        if (!target) return
+        stack.length = index
+        if (target.end !== Number.POSITIVE_INFINITY) return
+        depth--
+        const last = pending.at(-1)
+        if (last && depth <= last.base) closed.push(pending.pop() as Pending)
+      } else {
+        const scopeEnd = top?.end ?? Number.POSITIVE_INFINITY
+        stack.push({ end: scopeEnd, table: false, closes: stack.length })
+        if (scopeEnd !== Number.POSITIVE_INFINITY) return
+        if (opener) {
+          const entry = { from: opener.from, base: depth }
+          pending.push(entry)
+          openers.push(entry)
+        }
+        depth++
+      }
+    },
+  )
+  reach(html.length)
+  settle(blocks[current]?.to ?? 0)
+  const outermost: HtmlConstruct[] = []
+  for (const { from, to, fallback } of openers) {
+    const end = to ?? fallback
+    if (end !== undefined && from >= (outermost[outermost.length - 1]?.to ?? -1)) outermost.push({ from, to: end })
+  }
+  return outermost
+}
+
+/** A top-level block in the stand-in HTML. */
+interface StandInBlock {
+  /** Where its part of `html` starts. */
+  start: number
+  /** Whether it is an HTML block, whose text starts at `start`. */
+  htmlBlock: boolean
+  /** Its first line start and last line end in the document. */
+  from: number
+  to: number
+}
+
+/** A node of `HTML_SCOPES` and its part of `html`, from its start to its end. */
+interface StandInScope {
+  kind: 'element' | 'table'
+  start: number
+  end: number
+}
+
+/** The stand-in HTML of a document (`standInHtml`). */
+interface StandIn {
+  html: string
+  blocks: StandInBlock[]
+  scopes: StandInScope[]
+}
+
+/**
+ * The text that stands in for the HTML markdown-it renders for the document (see `htmlConstructs`), with its
+ * top-level blocks, one line break apart, and its scopes in document order. One walk of the syntax tree, with
+ * no recursion, so a deeply nested quote or list cannot overflow the call stack.
+ */
+function standInHtml(state: EditorState): StandIn {
+  const doc = state.doc
+  // One copy of the text: a `sliceDoc` per node costs a facet lookup and a descent of the document tree.
+  const source = doc.toString()
+  let html = ''
+  const blocks: StandInBlock[] = []
+  const scopes: StandInScope[] = []
+  /** The scopes the walk is in, innermost last. */
+  const inScopes: StandInScope[] = []
+  /** The document offset up to which the text of the nodes entered is in `html`. */
+  let at = 0
+  /** Nodes entered and not yet left, the Document left out. */
+  let level = 0
+  const text = (to: number) => {
+    html += escapedText(source.slice(at, to))
+    at = to
+  }
+  const close = (node: SyntaxNodeRef) => {
+    text(node.to)
+    if (node.type.is('Block')) html += '</block>'
+    if (HTML_SCOPES[node.name]) (inScopes.pop() as StandInScope).end = html.length
+  }
+  syntaxTree(state).iterate({
+    enter(node) {
+      if (node.name === 'Document') return
+      if (level > 0) text(node.from)
+      if (node.name === 'LinkReference') {
+        at = node.to
+        return false
+      }
+      if (level === 0) {
+        if (html !== '') html += '\n'
+        at = node.from
+        const htmlBlock = node.name === 'HTMLBlock'
+        blocks.push({ start: html.length, htmlBlock, from: doc.lineAt(node.from).from, to: doc.lineAt(node.to).to })
+      }
+      if (HTML_NODES[node.name]) {
+        html += source.slice(node.from, node.to)
+        at = node.to
+        return false
+      }
+      const kind = HTML_SCOPES[node.name]
+      if (kind) {
+        const scope = { kind, start: html.length, end: html.length }
+        scopes.push(scope)
+        inScopes.push(scope)
+      }
+      if (node.type.is('Block')) html += '<block>'
+      if (QUOTED_MARKUP[node.name]) html += '"">'
+      if (TEXT_NODES[node.name]) {
+        close(node)
+        return false
+      }
+      level++
+    },
+    leave(node) {
+      if (node.name === 'Document') return
+      level--
+      close(node)
+    },
+  })
+  return { html, blocks, scopes }
+}
+
+/**
+ * Calls `onTag` with the start, the end (after its `>`), the name (in lower case) and the kind of each start and end
+ * tag that the browser's HTML tokenizer reads in `html`, in one linear pass. Like that tokenizer it skips
+ * comments (`<!-->` and `<!--->` are whole comments, `-->` and `--!>` end one), bogus comments up to the first
+ * `>` (`<?…`, `<!…` such as `<![CDATA[…`, and `</` before a non-letter), attribute values (quoted only right
+ * after `=`), and the content of raw-text elements up to an end tag of the same name (script with its escaped
+ * and double-escaped states; plaintext runs to the end). A tag name runs to a space, `/` or `>`, and a tag that
+ * the text ends inside is no tag. When a skip would run past an offset of `restarts` (ascending) and
+ * `mayRestart()` holds, scanning starts afresh at that offset instead; the skip then scans no further than that
+ * offset, so each character is scanned a bounded number of times.
+ */
+function scanTags(
+  html: string,
+  restarts: readonly number[],
+  mayRestart: () => boolean,
+  onTag: (start: number, end: number, name: string, closing: boolean) => void,
+): void {
+  let nextRestart = 0
+  /** The first offset of `restarts` after `from` when scanning may start afresh there, else the text's length. */
+  const limitAfter = (from: number) => {
+    while ((restarts[nextRestart] ?? Number.POSITIVE_INFINITY) <= from) nextRestart++
+    return mayRestart() ? (restarts[nextRestart] ?? html.length) : html.length
+  }
+  for (let at = html.indexOf('<'); at !== -1; ) {
+    const next = html.charAt(at + 1)
+    let resume: number
+    if (next === '!') {
+      const limit = limitAfter(at)
+      resume = html.startsWith('--', at + 2) ? commentEnd(html, at + 4, limit) : bogusCommentEnd(html, at + 2, limit)
+    } else if (next === '?') {
+      resume = bogusCommentEnd(html, at + 2, limitAfter(at))
+    } else {
+      const closing = next === '/'
+      const nameFrom = closing ? at + 2 : at + 1
+      const first = html.charAt(nameFrom)
+      if (!/^[a-z]$/i.test(first)) {
+        // `<` before a non-letter is text; `</>` is dropped.
+        resume = !closing ? at + 1 : first === '>' ? nameFrom + 1 : bogusCommentEnd(html, nameFrom, limitAfter(at))
+      } else {
+        let nameTo = nameFrom + 1
+        while (nameTo < html.length && !endsTagName(html.charAt(nameTo))) nameTo++
+        const limit = limitAfter(at)
+        const end = tagEnd(html, nameTo, limit)
+        if (end !== -1) {
+          const name = html.slice(nameFrom, nameTo).toLowerCase()
+          onTag(at, end, name, closing)
+          resume = closing ? end : rawTextEnd(html, name, end, limitAfter(at))
+        } else if (limit < html.length) {
+          resume = limit
+        } else {
+          return
+        }
+      }
+    }
+    at = html.indexOf('<', Math.min(resume, limitAfter(at)))
+  }
+}
+
+/**
+ * The offset after the comment whose text starts at `from`, right after its `<!--`, or `limit` when the comment
+ * does not end before it.
+ */
+function commentEnd(html: string, from: number, limit: number): number {
+  if (html.charAt(from) === '>') return from + 1
+  if (html.startsWith('->', from)) return from + 2
+  for (let dashes = indexBefore(html, '--', from, limit); dashes !== -1; ) {
+    let after = dashes + 2
+    while (html.charAt(after) === '-') after++
+    if (html.charAt(after) === '>') return after + 1
+    if (html.startsWith('!>', after)) return after + 2
+    dashes = indexBefore(html, '--', after, limit)
+  }
+  return limit
+}
+
+/** The offset of the first `needle` at or after `from` that ends by `limit`, or -1; it searches no further. */
+function indexBefore(html: string, needle: string, from: number, limit: number): number {
+  // A slice of a long string shares its characters, so this does not copy them.
+  const index = html.slice(from, limit).indexOf(needle)
+  return index === -1 ? -1 : from + index
+}
+
+/** `text` as markdown-it writes it, with the characters it escapes (`<`, `>`, `"`) blanked; `&` is left as is. */
+function escapedText(text: string): string {
+  return text.replace(/[<>"]/g, ' ')
+}
+
+/** The offset after the first `>` at or after `from`, or `limit` when there is none before it. */
+function bogusCommentEnd(html: string, from: number, limit: number): number {
+  const close = indexBefore(html, '>', from, limit)
+  return close === -1 ? limit : close + 1
+}
+
+function isHtmlSpace(char: string): boolean {
+  return char === ' ' || char === '\t' || char === '\n' || char === '\f' || char === '\r'
+}
+
+function endsTagName(char: string): boolean {
+  return char === '/' || char === '>' || isHtmlSpace(char)
+}
+
+/**
+ * The offset after the `>` that ends a tag whose attributes start at `from`, or -1 when the text ends or `limit`
+ * comes first.
+ */
+function tagEnd(html: string, from: number, limit: number): number {
+  let at = from
+  while (at < limit) {
+    const char = html.charAt(at)
+    if (char === '>') return at + 1
+    at++
+    if (char === '/' || isHtmlSpace(char)) continue
+    // An attribute name, whose first character may be `=`, runs to a space, `/`, `>` or `=`.
+    while (at < limit && !endsTagName(html.charAt(at)) && html.charAt(at) !== '=') at++
+    while (at < limit && isHtmlSpace(html.charAt(at))) at++
+    if (at >= limit || html.charAt(at) !== '=') continue
+    at++
+    while (at < limit && isHtmlSpace(html.charAt(at))) at++
+    const quote = html.charAt(at)
+    if (at < limit && (quote === '"' || quote === "'")) {
+      const close = indexBefore(html, quote, at + 1, limit)
+      if (close === -1) return -1
+      at = close + 1
+    } else {
+      while (at < limit && html.charAt(at) !== '>' && !isHtmlSpace(html.charAt(at))) at++
+    }
+  }
+  return -1
+}
+
+/** Whether `name` (lower case) starts at `at`, followed by a space, `/` or `>`, as in an end tag that ends raw text. */
+function isTagNameAt(html: string, at: number, name: string): boolean {
+  return html.slice(at, at + name.length).toLowerCase() === name && endsTagName(html.charAt(at + name.length))
+}
+
+/**
+ * Where scanning resumes after the start tag of `name` that ends at `from`: for a raw-text element, at the `<`
+ * of the end tag that ends its content (or `limit` when none comes before it); for any other element, at `from`.
+ */
+function rawTextEnd(html: string, name: string, from: number, limit: number): number {
+  if (name === 'plaintext') return limit
+  if (name === 'script') return scriptEnd(html, from, limit)
+  if (!RAW_TEXT.has(name)) return from
+  for (let at = indexBefore(html, '</', from, limit); at !== -1; at = indexBefore(html, '</', at + 2, limit)) {
+    if (isTagNameAt(html, at + 2, name)) return at
+  }
+  return limit
+}
+
+/**
+ * The offset of the `</script` that ends script content starting at `from`, or `limit` when none comes before
+ * it. As in the browser, `<!--` starts an escape that `-->` ends, and a `<script` inside an escape starts a
+ * double escape, in which a `</script` only goes back to the escape.
+ */
+function scriptEnd(html: string, from: number, limit: number): number {
+  let escaping: 'none' | 'escaped' | 'double' = 'none'
+  for (let at = from; at < limit; at++) {
+    const char = html.charAt(at)
+    if (char === '-' && escaping !== 'none' && html.startsWith('-->', at)) {
+      escaping = 'none'
+      at += 2
+    } else if (char === '<') {
+      if (html.charAt(at + 1) === '/' && isTagNameAt(html, at + 2, 'script')) {
+        if (escaping !== 'double') return at
+        escaping = 'escaped'
+      } else if (escaping === 'none' && html.startsWith('!--', at + 1)) {
+        // Step onto the `--`, which can also end the escape, as in `<!-->`.
+        escaping = 'escaped'
+        at++
+      } else if (escaping === 'escaped' && isTagNameAt(html, at + 1, 'script')) {
+        escaping = 'double'
+      }
+    }
+  }
+  return limit
+}

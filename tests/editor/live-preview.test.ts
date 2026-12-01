@@ -10,7 +10,7 @@ import { buildMarkerDecorations, livePreviewMarkers } from '../../src/editor/liv
 import { editorFocusTracking, setEditorFocused } from '../../src/editor/live-preview/selection.ts'
 import {
   CheckboxWidget,
-  DetailsWidget,
+  HtmlBlockWidget,
   ImageWidget,
   MathWidget,
   MermaidWidget,
@@ -200,7 +200,7 @@ describe('details widgets', () => {
     const found = widgets(`Intro\n\n${DETAILS}\n\nafter‸`)
     expect(found).toHaveLength(1)
     expect(found[0]).toMatchObject({ block: true, text: DETAILS })
-    expect(found[0]?.widget).toBeInstanceOf(DetailsWidget)
+    expect(found[0]?.widget).toBeInstanceOf(HtmlBlockWidget)
     expect(found[0]?.widget).toMatchObject({ source: DETAILS })
   })
 
@@ -238,14 +238,14 @@ describe('details widgets', () => {
     expect(found[0]?.widget).toMatchObject({ source: nested })
     // The cursor reveals the outer source; the inner details there stays source too.
     const revealed = widgets(nested.replace('outer body', 'outer ‸body'))
-    expect(revealed.filter((item) => item.widget instanceof DetailsWidget)).toEqual([])
+    expect(revealed.filter((item) => item.widget instanceof HtmlBlockWidget)).toEqual([])
   })
 
   it('renders the widget under the cursor while the editor is unfocused', () => {
     const state = markdownState(`<details>\n<summary>Mo‸re</summary>\n\nbody\n\n</details>`, editorFocusTracking)
     const found = decorationList(buildPreviewWidgets(state))
     expect(found).toHaveLength(1)
-    expect(found[0]?.value.spec.widget).toBeInstanceOf(DetailsWidget)
+    expect(found[0]?.value.spec.widget).toBeInstanceOf(HtmlBlockWidget)
   })
 
   it('keeps an HTML comment block as source', () => {
@@ -520,11 +520,11 @@ describe('details widgets', () => {
     const found = widgets(`${construct}\n\nafter‸`)
     expect(found).toHaveLength(1)
     expect(found[0]).toMatchObject({ block: true, text: construct })
-    expect(found[0]?.widget).toBeInstanceOf(DetailsWidget)
+    expect(found[0]?.widget).toBeInstanceOf(HtmlBlockWidget)
     // The cursor shows the construct's exact source: no image widget either.
     const revealed = widgets(construct.replace('![a](a.png)', '![a](a.png)‸'))
     expect(
-      revealed.filter((item) => item.widget instanceof ImageWidget || item.widget instanceof DetailsWidget),
+      revealed.filter((item) => item.widget instanceof ImageWidget || item.widget instanceof HtmlBlockWidget),
     ).toEqual([])
   })
 
@@ -533,7 +533,7 @@ describe('details widgets', () => {
     const shown = widgets(`${doc}\n\nafter‸`)
     expect(shown).toHaveLength(1)
     expect(shown[0]).toMatchObject({ block: true, text: doc })
-    expect(shown[0]?.widget).toBeInstanceOf(DetailsWidget)
+    expect(shown[0]?.widget).toBeInstanceOf(HtmlBlockWidget)
     // The cursor reveals the construct's exact source, the kbd tags included.
     expect(widgets(`${doc.replace('Press', 'Pre‸ss')}\n\nafter`)).toEqual([])
   })
@@ -543,7 +543,7 @@ describe('details widgets', () => {
     const doc = `${DETAILS}\n\nmiddle\n\n${second}\n\nafter`
     const both = widgets(`${doc}‸`)
     expect(both.map((item) => item.text)).toEqual([DETAILS, second])
-    expect(both.every((item) => item.widget instanceof DetailsWidget)).toBe(true)
+    expect(both.every((item) => item.widget instanceof HtmlBlockWidget)).toBe(true)
     const cursor = `${doc.replace('Less', 'Less‸')}`
     expect(widgets(cursor).map((item) => item.text)).toEqual([DETAILS])
     const state = markdownState(cursor)

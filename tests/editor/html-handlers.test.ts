@@ -23,3 +23,22 @@ describe('inline HTML widget', () => {
     }
   })
 })
+
+describe('HTML block widget', () => {
+  it('drops event handler and style attributes from a rendered div', () => {
+    const scope = globalThis as { pwned?: unknown }
+    const { editor, parent } = mountEditor('<div onclick="globalThis.pwned=1" style="color:red">x</div>\n\nend')
+    try {
+      const div = parent.querySelector<HTMLElement>('.cm-lp-html-block div')
+      expect(div?.textContent).toBe('x')
+      expect(div?.hasAttribute('onclick')).toBe(false)
+      expect(div?.hasAttribute('style')).toBe(false)
+      div?.click()
+      expect(scope.pwned).toBeUndefined()
+    } finally {
+      delete scope.pwned
+      editor.destroy()
+      parent.remove()
+    }
+  })
+})
