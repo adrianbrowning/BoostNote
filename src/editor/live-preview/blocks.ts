@@ -6,6 +6,7 @@ import type { SyntaxNode, SyntaxNodeRef, Tree } from '@lezer/common'
 import { HTML_POLICY } from '../../shared/html-policy.ts'
 import { isRelativeLink } from '../../shared/vault-ids.ts'
 import { editorHost, editorTheme } from '../config.ts'
+import { isLinkDestination } from '../render/fragment.ts'
 import { isInlineImage, linkDestination, renderInlineMarkdown } from '../render/inline.ts'
 import { editorFocused, selectionTouches } from './selection.ts'
 import {
@@ -395,15 +396,18 @@ function inlineHtmlSpans(state: EditorState, block: SyntaxNode): InlineSpan[] {
 
 /**
  * Whether `link` (a lezer `Link` node, which lezer makes of any `[…]`) is a link for markdown-it: an inline
- * link (`[text](url)`), or a reference link (`[text][label]`, `[text][]`, `[text]`) whose label a definition
- * in the document holds.
+ * link (`[text](url)`) whose destination it accepts (`isLinkDestination`), or a reference link (`[text][label]`,
+ * `[text][]`, `[text]`) whose label a definition in the document holds.
  */
 function isMarkdownLink(state: EditorState, link: SyntaxNode): boolean {
-  // The link's marks are `[`, `]`, and `(` … `)` for an inline link.
+  // The link's marks are `[`, `]`, and `(` … `)` for an inline link, with an optional destination after `(`.
   const close = link.getChildren('LinkMark')[1]
   if (!close) return false
   const after = close.nextSibling
-  if (after?.name === 'LinkMark') return true
+  if (after?.name === 'LinkMark') {
+    const url = after.nextSibling
+    return url?.name !== 'URL' || isLinkDestination(state.sliceDoc(url.from, url.to))
+  }
   const full = after?.name === 'LinkLabel' && after.to - after.from > 2
   const label = full ? state.sliceDoc(after.from + 1, after.to - 1) : state.sliceDoc(link.from + 1, close.from)
   return referenceLabels(state).has(normalizeLabel(label))
@@ -427,8 +431,9 @@ const DEFINITION_CONTAINERS: Record<string, true> = {
 const labelsByTree = new WeakMap<Tree, { doc: Text; labels: Set<string> }>()
 
 /**
- * The normalized labels of the link reference definitions (`[label]: url`) in the document. One walk over its
- * blocks, entering only blocks that hold blocks; kept per tree, as `detailsConstructs` is.
+ * The normalized labels of the link reference definitions (`[label]: url`) in the document whose destination
+ * markdown-it accepts (`isLinkDestination`); it reads any other as text. One walk over its blocks, entering only
+ * blocks that hold blocks; kept per tree, as `detailsConstructs` is.
  */
 function referenceLabels(state: EditorState): Set<string> {
   const tree = syntaxTree(state)
@@ -439,7 +444,10 @@ function referenceLabels(state: EditorState): Set<string> {
     enter(node) {
       if (node.name === 'LinkReference') {
         const label = node.node.getChild('LinkLabel')
-        if (label) labels.add(normalizeLabel(state.sliceDoc(label.from + 1, label.to - 1)))
+        const url = node.node.getChild('URL')
+        if (label && url && isLinkDestination(state.sliceDoc(url.from, url.to))) {
+          labels.add(normalizeLabel(state.sliceDoc(label.from + 1, label.to - 1)))
+        }
       }
       return DEFINITION_CONTAINERS[node.name] === true
     },

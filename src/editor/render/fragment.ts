@@ -78,6 +78,16 @@ export function renderMarkdownFragment(source: string, options: FragmentOptions)
   return fragment
 }
 
+/**
+ * Whether markdown-it accepts `destination` (a link destination as written, `<…>` included) for a link or a
+ * reference definition: unescaped and normalized as its link rules do, then through its `validateLink`, which
+ * refuses `javascript:`, `vbscript:`, `file:` and non-image `data:` URLs.
+ */
+export function isLinkDestination(destination: string): boolean {
+  const inner = destination.startsWith('<') && destination.endsWith('>') ? destination.slice(1, -1) : destination
+  return md.validateLink(md.normalizeLink(md.utils.unescapeAll(inner)))
+}
+
 /** Replaces each slot token in the text of `root` with its KaTeX markup. */
 function fillMathSlots(root: Node, env: FragmentEnv): void {
   const token = new RegExp(`\uE000${env.nonce}:(\\d+)\uE001`)

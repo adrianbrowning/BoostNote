@@ -780,4 +780,12 @@ describe('inline HTML widget', () => {
     const links = [...parent.querySelectorAll('.cm-lp-inline-html a[href]')].map((a) => a.getAttribute('href'))
     expect(links).toEqual(['https://x.dev/a', 'https://x.dev/b'])
   })
+
+  it('keeps linkify in a link whose destination markdown-it refuses, as the export does', () => {
+    const { parent } = mount(
+      'See [<b>https://x.dev/a</b>](javascript:alert(1)) and [<i>https://x.dev/b</i>][r]\n\n[r]: FILE:///x',
+    )
+    const links = [...parent.querySelectorAll('.cm-lp-inline-html a[href]')].map((a) => a.getAttribute('href'))
+    expect(links).toEqual(['https://x.dev/a', 'https://x.dev/b'])
+  })
 })

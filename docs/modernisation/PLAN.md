@@ -206,7 +206,8 @@ returns `{ view, setDoc(doc, { preserveSelection }), setReadOnly, setTheme, focu
   is `renderMarkdownFragment` with `inline: true` (markdown-it `renderInline`) of the span's source, with
   relative images through `resolveAssetUrl` and `idPrefix: 'user-content-'`, in a `cm-lp-rendered` span, so a
   plain click on a link in it does not navigate. A span in the text of a Markdown link (an inline link, or a
-  reference link whose label a `[label]: url` definition in the note holds; lezer makes a `Link` of any `[…]`),
+  reference link whose label a `[label]: url` definition in the note holds, each with a destination markdown-it
+  accepts, so not `javascript:` or `file:` (`isLinkDestination`); lezer makes a `Link` of any `[…]`),
   also inside emphasis there, renders with `linkify: false` (linkify off for that render of the shared instance),
   as markdown-it turns no URL in a link's text into a link of its own: `[<b>https://a.dev</b>](https://b.dev)`
   shows one link, to `b.dev`, and `[<b>https://a.dev</b>]` with no definition keeps its autolink, as in the export.
