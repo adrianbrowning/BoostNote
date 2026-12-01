@@ -1,7 +1,4 @@
 // @vitest-environment happy-dom
-// @vitest-environment-options {"settings":{"enableJavaScriptEvaluation":true,"suppressInsecureJavaScriptEnvironmentWarning":true}}
-// happy-dom runs inline event handlers only with JavaScript evaluation on, so a click on a rendered element with an
-// `onclick` that survived sanitising would run it.
 import { CompletionContext } from '@codemirror/autocomplete'
 import { undo } from '@codemirror/commands'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -15,32 +12,21 @@ const mermaidMock = vi.hoisted(() => ({
 }))
 vi.mock('mermaid/dist/mermaid.esm.min.mjs', () => ({ default: mermaidMock }))
 
-import { createLivePreviewEditor, type LivePreviewEditor } from '../../src/editor/index.ts'
+import type { LivePreviewEditor } from '../../src/editor/index.ts'
 import { continueMarkup } from '../../src/editor/language.ts'
 import { linkAt } from '../../src/editor/links.ts'
 import { setEditorFocused } from '../../src/editor/live-preview/selection.ts'
 import { renderMermaid } from '../../src/editor/render/mermaid.ts'
 import { slashCompletionSource } from '../../src/editor/slash.ts'
-import { docWithSelection, markdownState, runCommand } from './helpers.ts'
+import { docWithSelection, markdownState, mountEditor, runCommand } from './helpers.ts'
 
 let editor: LivePreviewEditor | undefined
 
-function mount(doc: string, overrides: Partial<Parameters<typeof createLivePreviewEditor>[0]> = {}) {
-  const parent = document.createElement('div')
-  document.body.append(parent)
-  const onChange = vi.fn()
-  editor = createLivePreviewEditor({
-    parent,
-    doc,
-    theme: 'light',
-    onChange,
-    resolveAssetUrl: (relPath) => `asset:${relPath}`,
-    saveAsset: async (file) => `./note.assets/${file.name}`,
-    assetPlace: () => 'note.md',
-    onOpenLink: vi.fn(),
-    ...overrides,
-  })
-  return { editor, parent, onChange }
+/** `mountEditor`, keeping the editor in `editor` so that it is destroyed after the test. */
+function mount(...args: Parameters<typeof mountEditor>) {
+  const mounted = mountEditor(...args)
+  editor = mounted.editor
+  return mounted
 }
 
 /** Dispatches a paste of `text` (and optional HTML); jsdom has no default paste, so the fallback inserts it. */
@@ -744,20 +730,6 @@ describe('inline HTML widget', () => {
   it('renders a relative img src through resolveAssetUrl', () => {
     const { parent } = mount('See <img src="images/a.png" alt="a"> here')
     expect(parent.querySelector('.cm-lp-inline-html img')?.getAttribute('src')).toBe('asset:images/a.png')
-  })
-
-  it('drops event handler attributes from a rendered span', () => {
-    const scope = globalThis as { pwned?: unknown }
-    try {
-      const { parent } = mount('Click <span onclick="globalThis.pwned=1">x</span> here')
-      const span = parent.querySelector<HTMLElement>('.cm-lp-inline-html span')
-      expect(span?.textContent).toBe('x')
-      expect(span?.hasAttribute('onclick')).toBe(false)
-      span?.click()
-      expect(scope.pwned).toBeUndefined()
-    } finally {
-      delete scope.pwned
-    }
   })
 
   it('prefixes ids inside the widget with user-content-', () => {

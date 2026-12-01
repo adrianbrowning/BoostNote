@@ -1,7 +1,9 @@
 import { ensureSyntaxTree } from '@codemirror/language'
 import { EditorSelection, EditorState, type Extension, type Range, type StateCommand } from '@codemirror/state'
 import type { Decoration, DecorationSet } from '@codemirror/view'
+import { vi } from 'vitest'
 
+import { createLivePreviewEditor } from '../../src/editor/index.ts'
 import { markdownSupport } from '../../src/editor/language.ts'
 import { buildPreviewWidgets } from '../../src/editor/live-preview/blocks.ts'
 import { buildMarkerDecorations } from '../../src/editor/live-preview/markers.ts'
@@ -37,6 +39,28 @@ export function widgets(doc: string, extensions: Extension = []): { widget: unkn
     block: range.value.spec.block === true,
     text: state.sliceDoc(range.from, range.to),
   }))
+}
+
+/**
+ * Mounts a live preview editor on `doc` in a new element of the page, with test host callbacks (`asset:` URLs, a
+ * `note.assets/` save) that `overrides` can replace. The caller destroys the editor.
+ */
+export function mountEditor(doc: string, overrides: Partial<Parameters<typeof createLivePreviewEditor>[0]> = {}) {
+  const parent = document.createElement('div')
+  document.body.append(parent)
+  const onChange = vi.fn()
+  const editor = createLivePreviewEditor({
+    parent,
+    doc,
+    theme: 'light',
+    onChange,
+    resolveAssetUrl: (relPath) => `asset:${relPath}`,
+    saveAsset: async (file) => `./note.assets/${file.name}`,
+    assetPlace: () => 'note.md',
+    onOpenLink: vi.fn(),
+    ...overrides,
+  })
+  return { editor, parent, onChange }
 }
 
 /** The document with `‸` at the main cursor, or `«…»` around a non-empty main selection. */
