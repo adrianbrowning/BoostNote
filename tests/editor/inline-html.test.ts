@@ -4,7 +4,7 @@ import type { EditorState, Extension } from '@codemirror/state'
 import { describe, expect, it } from 'vitest'
 
 import { buildPreviewWidgets } from '../../src/editor/live-preview/blocks.ts'
-import { freshBlockReadings, heldBlockReadings } from '../../src/editor/live-preview/inline-html.ts'
+import { freshBlockReadings, heldBlockReadings, walkedBlocks } from '../../src/editor/live-preview/inline-html.ts'
 import { buildMarkerDecorations } from '../../src/editor/live-preview/markers.ts'
 import { editorFocusTracking } from '../../src/editor/live-preview/selection.ts'
 import { InlineHtmlWidget } from '../../src/editor/live-preview/widgets.ts'
@@ -231,8 +231,9 @@ describe('inline HTML widgets', () => {
       buildPreviewWidgets(state)
     }
     expect(state.sliceDoc(0, state.doc.line(3).to)).toBe(`intro\n\nPress <kbd>Ctrl</kbd>${'x'.repeat(50)} now`)
-    // Two blocks hold a tag pair: the kbd paragraph and the sub paragraph.
-    expect(heldBlockReadings()).toBe(2)
+    // Two blocks hold a `<`, the kbd paragraph and the sub paragraph: the last pass keeps the spans of both and the
+    // reading of the kbd paragraph alone, the one block it walked.
+    expect(heldBlockReadings()).toBe(3)
   })
 
   it('reads only the edited block again after an edit to a note of more than 4000 blocks with a tag pair', () => {
@@ -250,6 +251,22 @@ describe('inline HTML widgets', () => {
 
     expect(spans).toHaveLength(4100)
     expect(freshBlockReadings()).toBe(1)
+  })
+
+  it('walks only the edited block again after an edit to a note of many blocks with tag pairs', () => {
+    const parsed = (state: EditorState) => {
+      ensureSyntaxTree(state, state.doc.length, 5000)
+      return state.update({}).state
+    }
+    const blocks = Array.from({ length: 300 }, (_, i) => `Press <kbd>K${i}</kbd> and <b>b</b> now`)
+    const state = parsed(markdownState(`${blocks.join('\n\n')}\n\n‸`))
+    buildPreviewWidgets(state)
+
+    const edited = parsed(state.update({ changes: { from: 1, insert: 'x' } }).state)
+    const spans = decorationList(buildPreviewWidgets(edited)).map((range) => edited.sliceDoc(range.from, range.to))
+
+    expect(walkedBlocks()).toBe(1)
+    expect(spans).toEqual(blocks.flatMap((_, i) => [`<kbd>K${i}</kbd>`, '<b>b</b>']))
   })
 
   it('keeps tags in an image label as source when the label holds a linked or emphasized image', () => {

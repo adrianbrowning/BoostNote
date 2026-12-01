@@ -10,23 +10,36 @@ import { selectionTouches } from './selection.ts'
 
 /**
  * The inline HTML spans of the note's top-level paragraphs and headings, in document order (`blockInlineSpans`). A
- * block whose source holds no `<` holds no tag, so it is skipped without a walk of its inline tree. The spans depend
- * only on the document and its syntax tree, so they are kept per tree (`perTree`): a selection-only transaction, or
- * the marker plugin after the state field, gets them without a new scan.
+ * block whose source holds no `<` holds no tag, so it is skipped without a walk of its inline tree. A block whose
+ * source the pass before also held takes its spans from there (`lastSpans`) when its spans need no definitions or
+ * the note's definitions are unchanged, so an edit walks only the blocks it changed. The spans depend only on the
+ * document and its syntax tree, so they are kept per tree (`perTree`): a selection-only transaction, or the marker
+ * plugin after the state field, gets them without a new scan.
  */
 export const inlineHtmlSpans: (state: EditorState) => readonly InlineSpan[] = perTree((state) => {
   const spans: InlineSpan[] = []
   freshReadings = 0
+  walks = 0
   const readings = new Map<string, BlockReading>()
+  const blocks = new Map<string, BlockSpans>()
   const cursor = syntaxTree(state).cursor()
   if (cursor.firstChild()) {
     do {
-      if (INLINE_HTML_PARENTS[cursor.name] && state.doc.sliceString(cursor.from, cursor.to).includes('<')) {
-        for (const span of blockInlineSpans(state, cursor.node, readings)) spans.push(span)
+      if (!INLINE_HTML_PARENTS[cursor.name]) continue
+      const text = state.doc.sliceString(cursor.from, cursor.to)
+      if (!text.includes('<')) continue
+      let held = blocks.get(text) ?? lastSpans.get(text)
+      if (held?.key !== undefined && held.key !== noteDefinitions(state).key) held = undefined
+      if (!held) {
+        walks++
+        held = blockInlineSpans(state, cursor.node, readings)
       }
+      blocks.set(text, held)
+      for (const span of held.spans) spans.push({ ...span, from: cursor.from + span.from, to: cursor.from + span.to })
     } while (cursor.nextSibling())
   }
   lastReadings = { key: definitionsByDoc.get(state.doc)?.key, readings }
+  lastSpans = blocks
   return spans
 })
 
@@ -152,8 +165,9 @@ interface OpenTags {
 }
 
 /**
- * The inline HTML spans of `block` (a top-level paragraph or heading), outermost only, in document order. The
- * rules, all that it follows; other inline HTML stays source, which is safe:
+ * The inline HTML spans of `block` (a top-level paragraph or heading), outermost only, in document order, with
+ * offsets from the block's start and the key of the definitions they were found with (`BlockSpans`). The rules, all
+ * that it follows; other inline HTML stays source, which is safe:
  *
  * - Tags pair only with tags of the same inline parent: the block itself, or emphasis, strong emphasis,
  *   strikethrough or link text in it. A pair split across parents stays source.
@@ -189,10 +203,10 @@ interface OpenTags {
  * One pass over the block's inline tree (`TreeCursor.iterate`): each tag is pushed and popped once, and the
  * walk reads the source of each other node it does not enter once; those nodes never overlap. For a block with
  * a pair, markdown-it then reads its inline source once and the source of each span (outermost, so they never
- * overlap) at most twice; `readBlock` keeps those readings from one pass to the next while the block's source and
- * the note's definitions stay the same.
+ * overlap) at most twice; `readBlock` keeps those readings from one pass to the next while the block's inline source
+ * and the note's definitions stay the same.
  */
-function blockInlineSpans(state: EditorState, block: SyntaxNode, readings: Map<string, BlockReading>): InlineSpan[] {
+function blockInlineSpans(state: EditorState, block: SyntaxNode, readings: Map<string, BlockReading>): BlockSpans {
   const doc = state.doc
   const pairs: TagPair[] = []
   /** Where each `HTMLTag` outside an image starts. */
@@ -263,15 +277,23 @@ function blockInlineSpans(state: EditorState, block: SyntaxNode, readings: Map<s
       if (open.names.length > 0) poison = Math.max(poison, drop(open))
     },
   )
-  if (pairs.length === 0) return []
+  if (pairs.length === 0) return { key: undefined, spans: [] }
   const source = inlineSource(state, block)
   const reading = readBlock(state, source.text, readings)
   const spans: InlineSpan[] = []
   for (const pair of pairs) {
     const rendering = spanRendering(reading, source, pair, tags)
-    if (rendering) spans.push({ from: pair.from, to: pair.to, ...rendering })
+    if (rendering) spans.push({ from: pair.from - block.from, to: pair.to - block.from, ...rendering })
   }
-  return spans
+  return { key: noteDefinitions(state).key, spans }
+}
+
+/** `blockInlineSpans`' result for a block. */
+interface BlockSpans {
+  /** The key of the definitions the spans were found with; `undefined` for a block with no tag pair, read with none. */
+  key: string | undefined
+  /** The block's spans, with offsets from its start. */
+  spans: InlineSpan[]
 }
 
 /** The inline text of a paragraph or heading as markdown-it reads it, and where it starts in the document. */
@@ -308,20 +330,41 @@ interface BlockReading {
 /** The definitions of each document as markdown-it reads them, with a key that is equal for equal definitions. */
 const definitionsByDoc = new WeakMap<Text, { definitions: NoteDefinitions; key: string }>()
 
+/** The link reference and footnote definitions of the document (`readDefinitions`), read once per document. */
+function noteDefinitions(state: EditorState): { definitions: NoteDefinitions; key: string } {
+  let note = definitionsByDoc.get(state.doc)
+  if (!note) {
+    const definitions = readDefinitions(state.doc.toString())
+    note = { definitions, key: JSON.stringify([definitions.references, Object.keys(definitions.footnotes)]) }
+    definitionsByDoc.set(state.doc, note)
+  }
+  return note
+}
+
 /**
  * markdown-it's block readings of the last `inlineHtmlSpans` pass by inline source, with the key of the definitions
- * they were read with. A reading depends on those two alone, so a pass takes a block that an edit left unchanged
- * from here instead of reading it again. A pass keeps only the readings of its own blocks, so a source the note no
- * longer holds, such as a paragraph as it was before a keystroke, is dropped after one pass.
+ * they were read with. A reading depends on those two alone, so a pass that walks a block takes its reading from
+ * here, when the pass before read the same inline source with equal definitions, instead of reading it again. A
+ * pass keeps only the readings of the blocks it walked, so a source the note no longer holds, such as a paragraph as
+ * it was before a keystroke, is dropped after one pass.
  */
 let lastReadings: { key: string | undefined; readings: Map<string, BlockReading> } = {
   key: undefined,
   readings: new Map(),
 }
 
-/** How many block readings the live preview holds: one per block with a tag pair in the last note read, at most. */
+/**
+ * `blockInlineSpans`' results of the last `inlineHtmlSpans` pass by the block's source (heading marks included). A
+ * pass keeps only the results of its own blocks, so a source the note no longer holds is dropped after one pass.
+ */
+let lastSpans = new Map<string, BlockSpans>()
+
+/**
+ * How many block readings and block span results the live preview holds: at most one of each per block with a `<`
+ * in the last note read.
+ */
 export function heldBlockReadings(): number {
-  return lastReadings.readings.size
+  return lastReadings.readings.size + lastSpans.size
 }
 
 /**
@@ -335,18 +378,21 @@ export function freshBlockReadings(): number {
   return freshReadings
 }
 
+/** How many blocks the last `inlineHtmlSpans` pass walked (`blockInlineSpans`). */
+let walks = 0
+
+/** How many blocks the last pass walked: those whose spans it could not take from the pass before. */
+export function walkedBlocks(): number {
+  return walks
+}
+
 /**
  * markdown-it's reading of `source`, the inline source of a block of the document, with the document's link
  * reference and footnote definitions (`readDefinitions`, read once per document). It joins `readings`, the
  * readings of the current pass, and comes from the last pass when that read `source` with equal definitions.
  */
 function readBlock(state: EditorState, source: string, readings: Map<string, BlockReading>): BlockReading {
-  let note = definitionsByDoc.get(state.doc)
-  if (!note) {
-    const definitions = readDefinitions(state.doc.toString())
-    note = { definitions, key: JSON.stringify([definitions.references, Object.keys(definitions.footnotes)]) }
-    definitionsByDoc.set(state.doc, note)
-  }
+  const note = noteDefinitions(state)
   let reading = readings.get(source) ?? (lastReadings.key === note.key ? lastReadings.readings.get(source) : undefined)
   if (!reading) {
     freshReadings++
