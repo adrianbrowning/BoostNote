@@ -11,8 +11,9 @@ import { type EditorTheme, editorTheme } from './config.ts'
  * `--editor-font`, `--editor-font-size`, `--editor-line-height`, `--editor-max-width` (line width),
  * `--table-max-width` (table width, at least the line width; defaults to it) and `--editor-padding`.
  *
- * `--lp-code-bg` is a translucent tint, not a solid colour: CodeMirror draws the selection in a layer
- * behind the text, so a solid code-block or inline-code background would hide the selection.
+ * `--lp-code-bg` and `--lp-mark-bg` (the `<mark>` highlight) are translucent tints, not solid colours: CodeMirror
+ * draws the selection in a layer behind the text, so a solid code-block, inline-code or highlight background would
+ * hide the selection.
  */
 const PALETTES: Record<EditorTheme, Record<string, string>> = {
   light: {
@@ -24,6 +25,7 @@ const PALETTES: Record<EditorTheme, Record<string, string>> = {
     '--lp-focus': '#0969da',
     '--lp-link': '#0969da',
     '--lp-code-bg': 'rgba(31, 35, 40, 0.05)',
+    '--lp-mark-bg': 'rgba(255, 212, 0, 0.35)',
     '--lp-selection': '#b6d7ff',
     '--lp-quote': '#8c959f',
     '--lp-error': '#cf222e',
@@ -47,6 +49,7 @@ const PALETTES: Record<EditorTheme, Record<string, string>> = {
     '--lp-focus': '#4493f8',
     '--lp-link': '#4493f8',
     '--lp-code-bg': 'rgba(230, 232, 235, 0.04)',
+    '--lp-mark-bg': 'rgba(187, 128, 9, 0.4)',
     '--lp-selection': '#264f78',
     '--lp-quote': '#6e7681',
     '--lp-error': '#ff7b72',
@@ -187,6 +190,8 @@ const baseTheme = EditorView.baseTheme({
   '.cm-lp-table code': { fontFamily: MONO, fontSize: '0.88em' },
   // Every widget that renders note HTML (`cm-lp-rendered`) colours its links.
   '.cm-lp-rendered a': { color: 'var(--lp-link)' },
+  // A softer highlight than the browser's bright yellow, in the text colour, so it reads in both themes.
+  '.cm-lp-rendered mark': { backgroundColor: 'var(--lp-mark-bg)', color: 'inherit', borderRadius: '2px' },
   '.cm-lp-inline-html kbd': {
     fontFamily: MONO,
     fontSize: '0.85em',
