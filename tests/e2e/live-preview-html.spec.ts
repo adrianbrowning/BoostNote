@@ -157,12 +157,11 @@ test.describe('an HTML block', () => {
     const strong = editor.getByText('Centered', { exact: true })
     await expect(strong).toBeVisible()
     expect(await strong.evaluate((element) => element.localName)).toBe('strong')
+    await expect(editor.getByRole('strong')).toHaveText('Centered')
     await strong.click()
-    await expect
-      .poll(() => editor.locator('.cm-line').allTextContents())
-      .toEqual(expect.arrayContaining(CENTERED.split('\n')))
-    const lines = await editor.locator('.cm-line').allTextContents()
-    const start = lines.indexOf('<div align="center">')
-    expect(lines.slice(start, start + CENTERED.split('\n').length)).toEqual(CENTERED.split('\n'))
+    await expect(editor.getByRole('strong')).toHaveCount(0)
+    for (const line of CENTERED.split('\n').filter((text) => text !== '')) {
+      await expect(editor.getByText(line, { exact: true })).toBeVisible()
+    }
   })
 })

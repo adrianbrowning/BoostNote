@@ -103,9 +103,10 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
 
 /**
  * The top-level HTML constructs in document order: from an HTML block whose text starts with the start tag of an
- * allow-listed element (`OPENER_TAGS`: `<div align="center">`, `<p>`, `<table>`, `<details open>`, a block
- * `<img>`) to the block holding its matching end tag, nesting counted. The rules, all that the scan follows; a
- * note outside them may show as source where the browser would render a widget, which is safe:
+ * allow-listed element (`OPENER_TAGS`: `<div align="center">`, `<p>`, `<table>`, `<details open>`) to the block
+ * holding its matching end tag, nesting counted, or, for a void element with no end tag (a block `<img>`, on one line
+ * or several), to the block holding its start tag's `>`. The rules, all that the scan follows; a note outside them
+ * may show as source where the browser would render a widget, which is safe:
  *
  * - **Elements.** Each element name that starts an HTML block is scanned on its own, by the rules below for the
  *   tags of that name only; tags of other names never count. Of the constructs of all names, one inside or
