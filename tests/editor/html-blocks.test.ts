@@ -80,9 +80,28 @@ describe('HTML block widgets', () => {
     expect(texts(`${detailsOuter}\n\nafter‸`)).toEqual([detailsOuter])
   })
 
+  it.each([
+    '<div><span>x</div>',
+    '<div>\n\n<span>\n\nx\n\n</div>',
+    '<div>x</span></div>',
+    '<div>x</br></div>',
+    '<div>\n\n<b><i>x</b></i>\n\n</div>',
+    '<div><script>alert(1)</script></div>',
+    '<div>\n\n<style>p{}</style>\n\n</div>',
+    '<div>\n\nPress <blink>K</blink>\n\n</div>',
+    '<div>\n\n<details>\n<summary>S</summary>\n\n<span>\n\n</details>\n\n</div>',
+  ])('keeps a construct holding an unmatched or disallowed tag as source: %j', (block) => {
+    expect(widgets(`${block}\n\nafter‸`)).toEqual([])
+  })
+
+  it('renders a construct whose inner tags are all allow-listed and matched', () => {
+    const doc = '<div>\n\nPress <kbd>K</kbd>, see <img src="a.png"><br>\n\n<table><tr><td>x</td></tr></table>\n\n</div>'
+    expect(texts(`${doc}\n\nafter‸`)).toEqual([doc])
+  })
+
   it('counts only the note’s own p tags, not the paragraphs markdown-it writes around blocks', () => {
     // markdown-it writes `<h2>` around the heading, not `<p>`: the `</p>` that closes the construct is the last line.
-    const doc = '<p>\n<b title="x\n\n## Head\n\n</p>'
+    const doc = '<p>\n<b title="x\n\n## Head\n\n</b></p>'
     expect(texts(`${doc}\n\nafter‸`)).toEqual([doc])
     const paragraph = '<p>\n\nHello\n\n</p>'
     expect(texts(`${paragraph}\n\nafter‸`)).toEqual([paragraph])

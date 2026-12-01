@@ -136,26 +136,37 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  *   block that ended with all its sections closed. An unclosed construct and one nested in another are left
  *   out. A void element (`VOID_ELEMENTS`, such as `<img>` or `<hr>`) has no end tag: a construct it opens ends
  *   at the block holding its start tag's `>`.
+ * - **Inner tags.** A construct of any element but `details` stays source when it holds a tag off the allow-list
+ *   (`<script>`, `<style>`, `<blink>`) or an unmatched one: a start tag of a non-void element with no end tag of its
+ *   name in nesting order, an end tag with no start tag, or an end tag of a void element. Every tag the scan reads
+ *   in it counts (the stand-in `<block>` tags do not), in any block and scope. A construct that stays source still
+ *   covers its lines, so a construct inside it stays source too. The inner tags of a `<details>` construct are not
+ *   checked: it renders by the rules above alone.
  *
  * Every pass is linear in the note length: one iterative walk of the syntax tree builds the stand-in HTML
  * (`standInHtml`), and one scan per element name that starts an HTML block (at most the allow-list's length) reads
- * its tags (`elementConstructs`), pushing and popping each open element once. The result depends only on the
- * document and its syntax tree, so it is kept per tree (`perTree`): a selection-only transaction, or a second
- * caller for the same state, gets it without a new scan.
+ * its tags (`elementConstructs`), pushing and popping each open element once and checking the tags of each
+ * construct once (`holdsMatchedTags`). The result depends only on the document and its syntax tree, so it is kept
+ * per tree (`perTree`): a selection-only transaction, or a second caller for the same state, gets it without a new
+ * scan.
  */
 export const htmlConstructs: (state: EditorState) => readonly HtmlConstruct[] = perTree((state) => {
   const standIn = standInHtml(state)
   const { html, blocks } = standIn
   const restarts = blocks.filter((block) => block.htmlBlock).map((block) => block.start)
-  /** The last line end of each element's construct, by its first line start. */
-  const ends = new Map<number, number>()
+  /** Each element's construct by its first line start. */
+  const found = new Map<number, FoundConstruct>()
   for (const name of openerNames(html, blocks)) {
-    for (const { from, to } of elementConstructs(standIn, restarts, name)) ends.set(from, to)
+    for (const construct of elementConstructs(standIn, restarts, name)) found.set(construct.from, construct)
   }
   const outermost: HtmlConstruct[] = []
-  for (const { from } of blocks) {
-    const to = ends.get(from)
-    if (to !== undefined && from >= (outermost.at(-1)?.to ?? -1)) outermost.push({ from, to })
+  /** The end of the last construct met, rendered or not: a construct inside it is left out. */
+  let claimed = -1
+  for (const block of blocks) {
+    const construct = found.get(block.from)
+    if (!construct || construct.from < claimed) continue
+    claimed = construct.to
+    if (construct.renders) outermost.push({ from: construct.from, to: construct.to })
   }
   return outermost
 })
@@ -175,14 +186,20 @@ function openerNames(html: string, blocks: readonly StandInBlock[]): Set<string>
 
 /**
  * The constructs that `name` opens, outermost only, in document order, by the rules of `htmlConstructs` for the
- * tags of `name` alone. `restarts` holds where each HTML block starts in `html`.
+ * tags of `name` alone. `restarts` holds where each HTML block starts in `html`. Unless `name` is `details`, a
+ * construct holding a tag off the allow-list or an unmatched tag (`holdsMatchedTags`) does not render.
  */
 function elementConstructs(
-  { html, blocks, scopes }: StandIn,
+  { html, blocks, scopes, wrappers }: StandIn,
   restarts: readonly number[],
   name: string,
-): HtmlConstruct[] {
+): FoundConstruct[] {
   const isVoid = VOID_ELEMENTS.has(name)
+  const checked = name !== 'details'
+  /** Every tag the scan reads in document order, the stand-in block tags left out; kept only when `checked`. */
+  const tags: ReadTag[] = []
+  /** Index in `wrappers` of the first stand-in block tag at or after the scan position. */
+  let nextWrapper = 0
   /** Every construct opener in document order, so the constructs come out in order with no sort. */
   const openers: Pending[] = []
   /**
@@ -195,10 +212,11 @@ function elementConstructs(
   /** Number of open top-level elements of `name`. */
   let depth = 0
   /**
-   * Constructs whose tags are still open: their first line start, the depth before their opener and, once a
-   * block closed them and opened more, the line end of the last such block; `to` once a block closed them all.
+   * Constructs whose tags are still open: their first line start, where their opener's block starts in `html`, the
+   * depth before their opener and, once a block closed them and opened more, the line end of the last such block;
+   * `to` once a block closed them all.
    */
-  type Pending = { from: number; base: number; fallback?: number; to?: number }
+  type Pending = { from: number; start: number; base: number; fallback?: number; to?: number }
   const pending: Pending[] = []
   /** Entries the current block closed, most recently closed last. */
   const closed: Pending[] = []
@@ -243,6 +261,10 @@ function elementConstructs(
     restarts,
     () => depth === 0,
     (start, end, tagName, closing) => {
+      if (checked) {
+        while ((wrappers[nextWrapper] ?? Number.POSITIVE_INFINITY) < start) nextWrapper++
+        if (wrappers[nextWrapper] !== start) tags.push({ start, name: tagName, closing })
+      }
       if (tagName !== name) return
       reach(start)
       enterScopes(start)
@@ -255,7 +277,7 @@ function elementConstructs(
       if (isVoid) {
         // No element opens, so the construct is closed with its start tag.
         if (opener) {
-          const entry = { from: opener.from, base: depth }
+          const entry = { from: opener.from, start: opener.start, base: depth }
           openers.push(entry)
           closed.push(entry)
         }
@@ -273,7 +295,7 @@ function elementConstructs(
         stack.push({ end: scopeEnd, table: false, closes: stack.length })
         if (scopeEnd !== Number.POSITIVE_INFINITY) return
         if (opener) {
-          const entry = { from: opener.from, base: depth }
+          const entry = { from: opener.from, start: opener.start, base: depth }
           pending.push(entry)
           openers.push(entry)
         }
@@ -283,12 +305,56 @@ function elementConstructs(
   )
   reach(html.length)
   settle(blocks[current]?.to ?? 0)
-  const outermost: HtmlConstruct[] = []
-  for (const { from, to, fallback } of openers) {
+  const outermost: FoundConstruct[] = []
+  /** Index in `blocks` of the last block of the construct being checked. */
+  let last = 0
+  /** Index in `tags` of the first tag at or after the start of the construct being checked. */
+  let first = 0
+  for (const { from, start, to, fallback } of openers) {
     const end = to ?? fallback
-    if (end !== undefined && from >= (outermost[outermost.length - 1]?.to ?? -1)) outermost.push({ from, to: end })
+    if (end === undefined || from < (outermost.at(-1)?.to ?? -1)) continue
+    let renders = true
+    if (checked) {
+      while ((blocks[last]?.to ?? end) < end) last++
+      while ((tags[first]?.start ?? start) < start) first++
+      renders = holdsMatchedTags(tags, first, blocks[last + 1]?.start ?? html.length)
+    }
+    outermost.push({ from, to: end, renders })
   }
   return outermost
+}
+
+/** A construct of one element (`elementConstructs`); `renders` is false when its tags keep it source. */
+interface FoundConstruct extends HtmlConstruct {
+  renders: boolean
+}
+
+/** A start or end tag that `scanTags` read: where it starts in the stand-in HTML and its name in lower case. */
+interface ReadTag {
+  start: number
+  name: string
+  closing: boolean
+}
+
+/**
+ * Whether the tags of `tags` from index `first` up to the one starting at `end` of the stand-in HTML are all on the
+ * allow-list (`OPENER_TAGS`) and matched: every start tag of a non-void element closed by an end tag of its name, in
+ * nesting order, and no end tag without its start tag or of a void element.
+ */
+function holdsMatchedTags(tags: readonly ReadTag[], first: number, end: number): boolean {
+  const open: string[] = []
+  for (let index = first; (tags[index]?.start ?? end) < end; index++) {
+    const { name, closing } = tags[index] as ReadTag
+    if (!OPENER_TAGS.has(name)) return false
+    if (VOID_ELEMENTS.has(name)) {
+      if (closing) return false
+    } else if (!closing) {
+      open.push(name)
+    } else if (open.pop() !== name) {
+      return false
+    }
+  }
+  return open.length === 0
 }
 
 /** A top-level block in the stand-in HTML. */
@@ -314,6 +380,8 @@ interface StandIn {
   html: string
   blocks: StandInBlock[]
   scopes: StandInScope[]
+  /** Where each `<block>` and `</block>` that stands in for markdown-it's block tags starts in `html`, ascending. */
+  wrappers: number[]
 }
 
 /**
@@ -328,6 +396,7 @@ function standInHtml(state: EditorState): StandIn {
   let html = ''
   const blocks: StandInBlock[] = []
   const scopes: StandInScope[] = []
+  const wrappers: number[] = []
   /** The scopes the walk is in, innermost last. */
   const inScopes: StandInScope[] = []
   /** The document offset up to which the text of the nodes entered is in `html`. */
@@ -340,7 +409,10 @@ function standInHtml(state: EditorState): StandIn {
   }
   const close = (node: SyntaxNodeRef) => {
     text(node.to)
-    if (node.type.is('Block')) html += '</block>'
+    if (node.type.is('Block')) {
+      wrappers.push(html.length)
+      html += '</block>'
+    }
     if (HTML_SCOPES[node.name]) (inScopes.pop() as StandInScope).end = html.length
   }
   syntaxTree(state).iterate({
@@ -368,7 +440,10 @@ function standInHtml(state: EditorState): StandIn {
         scopes.push(scope)
         inScopes.push(scope)
       }
-      if (node.type.is('Block')) html += '<block>'
+      if (node.type.is('Block')) {
+        wrappers.push(html.length)
+        html += '<block>'
+      }
       if (QUOTED_MARKUP[node.name]) html += '"">'
       if (TEXT_NODES[node.name]) {
         close(node)
@@ -382,7 +457,7 @@ function standInHtml(state: EditorState): StandIn {
       close(node)
     },
   })
-  return { html, blocks, scopes }
+  return { html, blocks, scopes, wrappers }
 }
 
 /**
