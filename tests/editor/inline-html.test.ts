@@ -78,6 +78,21 @@ describe('inline HTML widgets', () => {
     expect(rendered('a<br>b')).toEqual([{ text: '<br>', lineBreaks: 1, trailing: false }])
     expect(rendered('x <b>a<br>b</b>\nnext')).toEqual([{ text: '<b>a<br>b</b>', lineBreaks: 1, trailing: false }])
     expect(rendered('x <b>a<br></b> y')).toEqual([{ text: '<b>a<br></b>', lineBreaks: 1, trailing: false }])
+    for (const doc of [
+      'line one<br> \nline two',
+      'line one<br>\t\nline two',
+      '*a<br>*\nb',
+      '**a<br>**\nb',
+      '[a<br>](x)\nb',
+    ]) {
+      expect(rendered(doc), doc).toEqual([{ text: '<br>', lineBreaks: 0, trailing: true }])
+    }
+    expect(rendered('<b>a<br>\n</b>\nb')).toEqual([{ text: '<b>a<br>\n</b>', lineBreaks: 0, trailing: true }])
+    // Two spaces make a hard break, which the export shows as a second line break too.
+    expect(rendered('line one<br>  \nline two')).toEqual([{ text: '<br>', lineBreaks: 1, trailing: false }])
+    // A stray closing tag and an entity after the break stay source text on its line.
+    expect(rendered('a<br></kbd>\nb')).toEqual([{ text: '<br>', lineBreaks: 1, trailing: false }])
+    expect(rendered('a<br>&nbsp;\nb')).toEqual([{ text: '<br>', lineBreaks: 1, trailing: false }])
   })
 
   it('keeps the outermost span when allow-listed tags nest', () => {

@@ -129,9 +129,11 @@ interface SpanRendering {
   /** How many line breaks the rendered span shows: its `<br>` tags and hard breaks, less a `trailingBreak`. */
   lineBreaks: number
   /**
-   * Whether the span's last line break, with only closing tags after it, ends its source line (the block's text goes
-   * on on the next line, or ends there). The source line break already ends the line, so the widget leaves that
-   * break out: shown too, it would add a blank line that the export does not show.
+   * Whether the span's last line break is the last thing its source line shows, by markdown-it's tokens of the block:
+   * after it come, in the span, only closing tags and marks, soft breaks, spaces and tabs, and after the span only
+   * closing emphasis, strikethrough or link marks (hidden in live preview), spaces and tabs, up to a soft break or
+   * the block's end (a hard break there shows in the export as a line break too). The source line break already ends
+   * the line, so the widget leaves that break out: shown too, it would add a blank line that the export does not show.
    */
   trailingBreak: boolean
 }
@@ -322,7 +324,10 @@ export function heldBlockReadings(): number {
   return lastReadings.readings.size
 }
 
-/** How many block readings the last `inlineHtmlSpans` pass made afresh, as the pass before held none for the block. */
+/**
+ * How many block readings the last `inlineHtmlSpans` pass made afresh: neither the pass itself nor the pass before,
+ * with equal definitions, held one for the block's source.
+ */
 let freshReadings = 0
 
 /** How many blocks the last pass read with markdown-it: those whose reading it could not take from the pass before. */
@@ -363,7 +368,7 @@ function readBlock(state: EditorState, source: string, readings: Map<string, Blo
  * an image never pair), no `footnote_ref` token may lie between them, also in an image label (a reference or an
  * inline `^[…]` footnote, which markdown-it numbers across the note), and the tokens from its first tag to its
  * last must be those markdown-it reads from the pair's source alone, as the widget renders it: with linkify on,
- * or else with linkify off. A last line break that ends the pair's source line is a `trailingBreak`.
+ * or else with linkify off. A last line break that nothing visible follows on its source line is a `trailingBreak`.
  */
 function spanRendering(
   reading: BlockReading,
@@ -400,10 +405,15 @@ function spanRendering(
             lastBreak = index
           }
         })
-        let trailingBreak = lastBreak >= 0 && (to === source.text.length || source.text.charAt(to) === '\n')
-        for (let index = lastBreak + 1; trailingBreak && index < inside.length; index++) {
-          const token = inside[index] as Token
-          trailingBreak = token.nesting === -1 || (token.type === 'html_inline' && token.content.startsWith('</'))
+        let trailingBreak = lastBreak >= 0
+        for (let index = first + lastBreak + 1; trailingBreak && index < reading.tokens.length; index++) {
+          const token = reading.tokens[index] as Token
+          if (index > last && token.type === 'softbreak') break
+          trailingBreak =
+            token.nesting === -1 ||
+            (token.type === 'text' && /^[ \t]*$/.test(token.content)) ||
+            (index <= last &&
+              (token.type === 'softbreak' || (token.type === 'html_inline' && token.content.startsWith('</'))))
         }
         result = { linkify, lineBreaks: trailingBreak ? lineBreaks - 1 : lineBreaks, trailingBreak }
       }

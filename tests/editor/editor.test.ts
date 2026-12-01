@@ -738,7 +738,7 @@ describe('inline HTML widget', () => {
   })
 
   it('renders no <br> for a line break that ends its source line, so the next line follows with no blank line', () => {
-    const { parent } = mount('line one<br>\nline two\n\nx <b>a<br></b>\nnext\n\nmid<br>line')
+    const { parent } = mount('line one<br>\nline two\n\nx <b>a<br></b>\nnext\n\nmid<br>line\n\n*a<br>*\nb')
     const breaks = [...parent.querySelectorAll('.cm-lp-inline-html')].map((widget) => ({
       text: widget.textContent,
       breaks: widget.querySelectorAll('br').length,
@@ -747,6 +747,7 @@ describe('inline HTML widget', () => {
       { text: '', breaks: 0 },
       { text: 'a', breaks: 0 },
       { text: '', breaks: 1 },
+      { text: '', breaks: 0 },
     ])
   })
 

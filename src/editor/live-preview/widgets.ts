@@ -276,8 +276,8 @@ export class InlineHtmlWidget extends WidgetType {
    * `linkify`: whether the span renders with linkify on; off where markdown-it reads the span inside a link in the
    * note (`inlineHtmlSpans`), where it turns no URL into a link of its own. `breaks`: how many line breaks the
    * rendered span shows (its `<br>` tags and hard breaks, less a trailing one), which CodeMirror's height map needs
-   * for a line not drawn yet (`lineBreaks`). `trailingBreak`: whether the span's last line break ends its source
-   * line; the widget leaves it out, as the source line break already ends the line.
+   * for a line not drawn yet (`lineBreaks`). `trailingBreak`: whether the span's last line break is the last thing
+   * its source line shows; the widget leaves it out, as the source line break already ends the line.
    */
   constructor(
     readonly source: string,

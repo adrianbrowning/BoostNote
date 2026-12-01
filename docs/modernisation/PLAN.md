@@ -191,12 +191,13 @@ returns `{ view, setDoc(doc, { preserveSelection }), setReadOnly, setTheme, focu
   `spanRendering` there is the one place that holds the exact rules. The widget renders the span's source with
   `renderMarkdownFragment` (`inline: true`), relative images through `resolveAssetUrl`, `idPrefix: 'user-content-'`
   and linkify off where markdown-it reads the span inside a link, in a `cm-lp-rendered` span (`renderNoteHtml`,
-  shared with the details widget), so a plain click on a link in it does not navigate. A last line break that ends
-  the span's source line is left out, as the source line break already ends the line. While the selection touches
-  the span its exact source shows, with no marker hidden and no inner widget built in it; a cursor elsewhere in its
-  paragraph keeps it rendered, and an unfocused editor renders it under the cursor too. The spans are kept per
-  syntax tree and the revealed ones per state (`live-preview/memo.ts`), and each pass takes markdown-it's reading
-  of a block an edit left unchanged from the pass before, so a keystroke reads only the edited block again and a
+  shared with the details widget), so a plain click on a link in it does not navigate. A last line break that nothing
+  visible follows on the span's source line is left out, as the source line break already ends the line. While the
+  selection touches the span its exact source shows, with no marker hidden and no inner widget built in it; a cursor
+  elsewhere in its paragraph keeps it rendered, and an unfocused editor renders it under the cursor too. The spans are
+  kept per syntax tree and the revealed ones per state (`live-preview/memo.ts`), and each pass takes markdown-it's
+  reading of a block from the pass before when the block's source and the note's link reference and footnote
+  definitions are unchanged, so a keystroke outside a definition reads only the edited block again, and a
   selection-only change scans no block.
 - **Syntax.** GFM via `@lezer/markdown` plus a small math extension (`syntax/math.ts`); `$5 and $6`
   stays text. Fenced code highlights with `@codemirror/language-data`, loaded on first use.
