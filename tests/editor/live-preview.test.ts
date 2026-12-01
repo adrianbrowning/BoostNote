@@ -739,6 +739,10 @@ describe('inline HTML widgets', () => {
     expect(inline('Text <span>![^a<!--c-->b^](x.png)</span> more\n\n‸')).toEqual([
       { inline: false, block: false, text: '![^a<!--c-->b^](x.png)' },
     ])
+    // lezer reads the lowercase declaration in the label as text; markdown-it reads it as HTML.
+    expect(inline('Text <span>![a<!doctype x>b](x.png)</span> more\n\n‸')).toEqual([
+      { inline: false, block: false, text: '![a<!doctype x>b](x.png)' },
+    ])
   })
 
   it('still renders a pair that holds a `<` in a code span or a backslash escape', () => {

@@ -206,14 +206,16 @@ returns `{ view, setDoc(doc, { preserveSelection }), setReadOnly, setTheme, focu
   reference and footnote definitions in `env` (`readDefinitions`: markdown-it's block rules over the whole note,
   once per document); each of its `html_inline` tokens records where it starts (`meta.from`). Both tags of the
   pair must be `html_inline` tokens at their places, every `html_inline` token between them must start at an
-  `HTMLTag` of lezer's tree, and the tokens from the first tag to the last must equal those markdown-it reads
-  from the pair's source alone, as the widget renders it, with linkify on or else off. So a pair inside a
+  `HTMLTag` of lezer's tree, no image between them may hold an `html_inline` token in its label, and the tokens
+  from the first tag to the last must equal those markdown-it reads from the pair's source alone, as the widget
+  renders it, with linkify on or else off. So a pair inside a
   footnote reference label (`[^<b>n</b>]` with a `[^<b>n</b>]: …` definition, where markdown-it reads no HTML)
   stays source, and so do a pair that holds a reference link (`<b>[x][r]</b>` with an `[r]: …` definition) or a
   footnote reference, which need the note's definitions, and a pair that holds HTML markdown-it reads where
   lezer's tree has no tag, such as a lowercase declaration (`<!doctype x>`; lezer reads a declaration only as
-  `<![A-Z]…>`). A span that agrees only with linkify off renders with `linkify: false` (linkify off for that
-  render of the shared instance): markdown-it reads it inside a link, the text of a Markdown link or text
+  `<![A-Z]…>`), in its text or in an image label. A span that agrees only with linkify off renders with
+  `linkify: false` (linkify off for that render of the shared instance): markdown-it reads it inside a link, the
+  text of a Markdown link or text
   between an `<a …>` and its `</a>`, where it turns no URL into a link of its own. That follows markdown-it's
   links, not lezer's `Link` nodes: `[<b>https://a.dev</b>](https://b.dev)` shows one link, to `b.dev`, as do
   `[<b>https://a.dev</b> [beta]](https://b.dev)` with no `[beta]` definition and a link whose destination
