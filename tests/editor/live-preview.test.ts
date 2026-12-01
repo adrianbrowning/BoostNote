@@ -684,6 +684,43 @@ describe('inline HTML widgets', () => {
     ])
   })
 
+  it('pairs tags inside bold, italic, strikethrough or link text, within the same inline parent only', () => {
+    expect(inline('**Press <kbd>Ctrl</kbd>** now\n\n‸')).toEqual([
+      { inline: true, block: false, text: '<kbd>Ctrl</kbd>' },
+    ])
+    expect(inline('[<kbd>K</kbd>](https://x)\n\n‸')).toEqual([{ inline: true, block: false, text: '<kbd>K</kbd>' }])
+    expect(inline('[<img src="badge.svg">](https://x)\n\n‸')).toEqual([
+      { inline: true, block: false, text: '<img src="badge.svg">' },
+    ])
+    expect(inline('a ~~*<sub>2</sub>*~~ b\n\n‸')).toEqual([{ inline: true, block: false, text: '<sub>2</sub>' }])
+    expect(inline('**<span>$x$</span>** now\n\n‸')).toEqual([{ inline: true, block: false, text: '<span>$x$</span>' }])
+    expect(inline('*a <kbd>K* </kbd>\n\n‸')).toEqual([])
+  })
+
+  it('pairs a closing tag with the innermost open tag of its name', () => {
+    expect(inline('x <span>a <span>b</span> c</span> y\n\n‸')).toEqual([
+      { inline: true, block: false, text: '<span>a <span>b</span> c</span>' },
+    ])
+    expect(inline('<b>x <b>y</b>\n\n‸')).toEqual([{ inline: true, block: false, text: '<b>y</b>' }])
+  })
+
+  it('keeps a pair as source when it holds a comment, a tag off the allow-list or an unmatched tag', () => {
+    for (const doc of [
+      '<span>x<!-- c -->y</span>',
+      '<span><blink>x</blink></span>',
+      '<span><script>x</script></span>',
+      '<span><kbd>x</span>',
+      '<span>x</kbd></span>',
+      '<span>a</br></span>',
+      '<span>*a<!-- c -->*</span>',
+      '<span>*<kbd>a*</span>',
+      '<b>a <i>b <!-- c --></i></b>',
+      '<b>1<i>2</b>3</i>',
+    ]) {
+      expect(inline(`Text ${doc} more\n\n‸`), doc).toEqual([])
+    }
+  })
+
   it('shows the source while the selection touches the span', () => {
     const doc = 'Press <kbd>Ctrl</kbd> now'
     const from = doc.indexOf('<kbd>')
@@ -719,6 +756,15 @@ describe('inline HTML widgets', () => {
     )
     expect(ratio).toBeLessThan(8)
   })
+
+  it('pairs tags in linear time with many unmatched openers and nested inline parents', () => {
+    const ratio = growthRatio(
+      (n) => markdownState(`${'<i>u <b>x</b> **<kbd>k</kbd>** <span>s '.repeat(n)}\n\n‸`),
+      (state) => buildPreviewWidgets(state),
+      500,
+    )
+    expect(ratio).toBeLessThan(8)
+  })
 })
 
 describe('revealed inline HTML spans', () => {
@@ -726,5 +772,10 @@ describe('revealed inline HTML spans', () => {
     expect(hidden('‸<kbd>**Ctrl**</kbd> now')).toEqual([])
     expect(hidden('<kbd>**Ctrl**</kbd>‸ now')).toEqual([])
     expect(widgets('‸<span>$x$ ![a](b.png)</span> now')).toEqual([])
+  })
+
+  it('reveals a span inside bold text that the cursor touches', () => {
+    expect(hidden('**‸<kbd>*Ctrl*</kbd>** now')).toEqual([])
+    expect(widgets('**‸<span>$x$</span>** now')).toEqual([])
   })
 })

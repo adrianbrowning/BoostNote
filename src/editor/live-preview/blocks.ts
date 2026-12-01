@@ -261,6 +261,14 @@ const INLINE_HTML_PARENTS: Record<string, true> = {
   SetextHeading1: true,
   SetextHeading2: true,
 }
+/** Inline nodes inside a paragraph or heading whose `HTMLTag` children pair among themselves. */
+const INLINE_HTML_SCOPES: Record<string, true> = {
+  ...INLINE_HTML_PARENTS,
+  Emphasis: true,
+  StrongEmphasis: true,
+  Strikethrough: true,
+  Link: true,
+}
 /** Tags of `HTML_POLICY` that an inline span may open; a Set, as the key is a tag name from note text. */
 const INLINE_TAGS = new Set(HTML_POLICY.allowedTags)
 /** Allow-listed void tags, each a span on its own. */
@@ -272,47 +280,85 @@ interface InlineSpan {
   to: number
 }
 
+/** The unmatched opening tags of one inline parent: a stack of positions per name, and their names in order. */
+interface OpenTags {
+  byName: Map<string, number[]>
+  names: string[]
+}
+
 /**
  * The inline HTML spans of `block` (a top-level paragraph or heading), outermost only, in document order. The
  * rules, all that it follows; other inline HTML stays source, which is safe:
  *
- * - Only the block's own `HTMLTag` children count: a tag inside emphasis, a link or other inline markup is source.
+ * - Tags pair only with tags of the same inline parent: the block itself, or emphasis, strong emphasis,
+ *   strikethrough or link text in it. A pair split across parents stays source.
  * - An allow-listed void tag (`br`, `img`, `wbr`) is a span on its own.
- * - An allow-listed opening tag and the next closing tag of the same name form a span; a second opening tag of
- *   that name before it replaces the first, which stays source. An opening tag with no closing tag stays source.
- * - A span inside a later one is dropped for it; a span that partly overlaps an earlier one is dropped.
- * - Comments and tags not on `HTML_POLICY.allowedTags` (`<script>`, `<blink>`) are never part of a span's tags.
+ * - An allow-listed closing tag pairs with the innermost unmatched opening tag of its name, as HTML nests them.
+ *   An opening tag with no closing tag, and a closing tag with no opening tag, stay source.
+ * - A pair stays source when it holds a comment, a processing instruction, a tag not on
+ *   `HTML_POLICY.allowedTags` (`<script>`, `<blink>`), an unmatched tag or a pair that stays source. Opening tags
+ *   left unmatched inside a pair are dropped, so they never pair across its closing tag.
+ * - A span inside a later one is dropped for it.
  *
- * One pass over the children: each opening tag is held and each span pushed and popped once.
+ * One pass over the block's inline tree (`TreeCursor.iterate`): each tag is pushed and popped once.
  */
 function inlineHtmlSpans(state: EditorState, block: SyntaxNode): InlineSpan[] {
   const spans: InlineSpan[] = []
-  /** The latest unmatched allow-listed opening tag of each name. */
-  const open = new Map<string, number>()
-  const cursor = block.cursor()
-  if (!cursor.firstChild()) return spans
-  do {
-    if (cursor.name !== 'HTMLTag') continue
-    const tag = /^<(\/?)([a-z][a-z0-9-]*)/i.exec(state.sliceDoc(cursor.from, Math.min(cursor.to, cursor.from + 40)))
-    const name = tag?.[2]?.toLowerCase()
-    if (!tag || !name || !INLINE_TAGS.has(name)) continue
-    let span: InlineSpan
-    if (VOID_TAGS.has(name)) {
-      if (tag[1]) continue
-      span = { from: cursor.from, to: cursor.to }
-    } else if (!tag[1]) {
-      open.set(name, cursor.from)
-      continue
-    } else {
-      const from = open.get(name)
-      if (from === undefined) continue
-      open.delete(name)
-      span = { from, to: cursor.to }
-    }
+  /** The open tags of each inline parent entered and not yet left; the last is the current one. */
+  const scopes: OpenTags[] = []
+  /**
+   * Position of the last HTML a span may not hold (seen so far, in document order): a pair whose opening tag is
+   * before it stays source.
+   */
+  let poison = -1
+  const push = (span: InlineSpan) => {
     while ((spans.at(-1)?.from ?? -1) >= span.from) spans.pop()
-    if ((spans.at(-1)?.to ?? -1) > span.from) continue
     spans.push(span)
-  } while (cursor.nextSibling())
+  }
+  /** Drops the top opening tag of `open`, returning its position. */
+  const drop = (open: OpenTags) => open.byName.get(open.names.pop() as string)?.pop() ?? -1
+  block.cursor().iterate(
+    (node) => {
+      if (INLINE_HTML_SCOPES[node.name]) {
+        scopes.push({ byName: new Map(), names: [] })
+        return undefined
+      }
+      if (node.name === 'Comment' || node.name === 'ProcessingInstruction') poison = node.from
+      if (node.name !== 'HTMLTag') return false
+      const open = scopes.at(-1) as OpenTags
+      const tag = /^<(\/?)([a-z][a-z0-9-]*)/i.exec(state.sliceDoc(node.from, Math.min(node.to, node.from + 40)))
+      const name = tag?.[2]?.toLowerCase()
+      if (!tag || !name || !INLINE_TAGS.has(name)) {
+        poison = node.from
+      } else if (!tag[1]) {
+        if (VOID_TAGS.has(name)) {
+          push({ from: node.from, to: node.to })
+        } else {
+          const stack = open.byName.get(name)
+          if (stack) stack.push(node.from)
+          else open.byName.set(name, [node.from])
+          open.names.push(name)
+        }
+      } else {
+        const from = open.byName.get(name)?.at(-1)
+        if (from === undefined) {
+          poison = node.from
+          return false
+        }
+        // Opening tags after `from` are left unmatched inside the pair.
+        while (open.names.at(-1) !== name) poison = Math.max(poison, drop(open))
+        drop(open)
+        if (poison < from) push({ from, to: node.to })
+      }
+      return false
+    },
+    (node) => {
+      if (!INLINE_HTML_SCOPES[node.name]) return
+      const open = scopes.pop() as OpenTags
+      // An opening tag still open when its parent ends is unmatched, inside any pair around the parent.
+      if (open.names.length > 0) poison = Math.max(poison, drop(open))
+    },
+  )
   return spans
 }
 

@@ -183,12 +183,19 @@ returns `{ view, setDoc(doc, { preserveSelection }), setReadOnly, setTheme, focu
   `tests/e2e/live-preview-html.spec.ts` runs the sanitizer parity corpus in Chromium against sanitize-html.
 - **Inline HTML widget.** In a top-level paragraph or heading, `inlineHtmlSpans` (`live-preview/blocks.ts`)
   finds the spans an `InlineHtmlWidget` replaces, with these rules and no others; other inline HTML stays source,
-  which is safe. Only the block's own `HTMLTag` children count (a tag inside emphasis or a link is source). An
-  allow-listed void tag (`br`, `img`, `wbr`) is a span on its own; an opening tag on `HTML_POLICY.allowedTags`
-  and the next closing tag of the same name form a span, and a second opening tag of that name before it
-  replaces the first. An unmatched opening tag, a tag off the allow-list (`<script>`, `<blink>`), a comment and
-  inline HTML in a blockquote or list item stay source. Only the outermost span renders; one that partly
-  overlaps an earlier one stays source. One pass over the block's children, linear in its length. The widget
+  which is safe. Tags pair only with `HTMLTag` siblings of the same inline parent: the block itself, or an
+  `Emphasis`, `StrongEmphasis`, `Strikethrough` or `Link` in it (`**Press <kbd>Ctrl</kbd>**` and
+  `[<img src="badge.svg">](…)` render; `*a <kbd>K* </kbd>` is source). An allow-listed void tag (`br`, `img`,
+  `wbr`) is a span on its own. A closing tag on `HTML_POLICY.allowedTags` pairs with the innermost unmatched
+  opening tag of its name in its parent, as HTML nests them (each parent keeps a stack of open positions per
+  name), so `<span>a <span>b</span> c</span>` is one span and in `<b>x <b>y</b>` only `<b>y</b>` is. A pair
+  stays source when anything between its tags, in its parent or a parent inside it, is a comment, a processing
+  instruction, a tag off the allow-list (`<script>`, `<blink>`), a closing tag with no opening tag, an opening
+  tag left unmatched (when the closing tag pairs, open tags after its opener are dropped, so tags never pair
+  across it; an opening tag still open when its parent ends counts the same) or a pair that stays source. An
+  unmatched tag, a tag off the allow-list, a comment and inline HTML in a blockquote or list item stay source.
+  Only the outermost span renders. One non-recursive pass over the block's inline tree
+  (`TreeCursor.iterate`, each tag pushed and popped once, no rescans), linear in its length. The widget
   is `renderMarkdownFragment` with `inline: true` (markdown-it `renderInline`) of the span's source, with
   relative images through `resolveAssetUrl` and `idPrefix: 'user-content-'`, in a `cm-lp-rendered` span, so a
   plain click on a link in it does not navigate. While the selection touches the span its exact source shows: no
