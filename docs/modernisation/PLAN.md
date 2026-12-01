@@ -196,21 +196,37 @@ returns `{ view, setDoc(doc, { preserveSelection }), setReadOnly, setTheme, focu
   every node that is not an inline parent, an `Image`, an `HTMLTag`, a code span (`InlineCode`) or a backslash
   escape (`Escape`), which markdown-it escapes. That one rule covers a comment, a processing instruction and
   HTML that lezer keeps opaque but markdown-it reads, as in a superscript (`^a<!--c-->b^`) or subscript
-  (`~<script>x</script>~`) run, so HTML that lezer does not see never hides inside a rendered span. In
+  (`~<script>x</script>~`) run. In
   an image, any node whose source holds a `<` (code spans and escapes excepted) keeps the pair as source (alt
   text drops HTML; tags there never pair). An unmatched tag, a tag off the allow-list, a comment and inline
   HTML in a blockquote or list item stay source.
+  A pair then renders only when markdown-it agrees with lezer's tree on it (`spanLinkify`, checked for the
+  outermost pairs only, so a pair inside one that stays source stays source too). markdown-it (the
+  shared instance, with the export's configuration) reads the block's inline source once, with the note's link
+  reference and footnote definitions in `env` (`readDefinitions`: markdown-it's block rules over the whole note,
+  once per document); each of its `html_inline` tokens records where it starts (`meta.from`). Both tags of the
+  pair must be `html_inline` tokens at their places, every `html_inline` token between them must start at an
+  `HTMLTag` of lezer's tree, and the tokens from the first tag to the last must equal those markdown-it reads
+  from the pair's source alone, as the widget renders it, with linkify on or else off. So a pair inside a
+  footnote reference label (`[^<b>n</b>]` with a `[^<b>n</b>]: …` definition, where markdown-it reads no HTML)
+  stays source, and so do a pair that holds a reference link (`<b>[x][r]</b>` with an `[r]: …` definition) or a
+  footnote reference, which need the note's definitions, and a pair that holds HTML markdown-it reads where
+  lezer's tree has no tag, such as a lowercase declaration (`<!doctype x>`; lezer reads a declaration only as
+  `<![A-Z]…>`). A span that agrees only with linkify off renders with `linkify: false` (linkify off for that
+  render of the shared instance): markdown-it reads it inside a link, the text of a Markdown link or text
+  between an `<a …>` and its `</a>`, where it turns no URL into a link of its own. That follows markdown-it's
+  links, not lezer's `Link` nodes: `[<b>https://a.dev</b>](https://b.dev)` shows one link, to `b.dev`, as do
+  `[<b>https://a.dev</b> [beta]](https://b.dev)` with no `[beta]` definition and a link whose destination
+  markdown-it refuses (`javascript:`) but whose text a definition holds, which markdown-it reads as a shortcut
+  reference; `[<b>https://a.dev</b>]` with no definition keeps its autolink, as in the export.
   Only the outermost span renders. One non-recursive pass over the block's inline tree
   (`TreeCursor.iterate`, each tag pushed and popped once, each other node's source read once, no rescans),
-  linear in its length. The widget
+  linear in its length; for a block with a pair, markdown-it then reads its inline source once and the source
+  of each outermost span at most twice, and those readings are kept while the block's source and the note's
+  definitions stay the same. The widget
   is `renderMarkdownFragment` with `inline: true` (markdown-it `renderInline`) of the span's source, with
   relative images through `resolveAssetUrl` and `idPrefix: 'user-content-'`, in a `cm-lp-rendered` span, so a
-  plain click on a link in it does not navigate. A span in the text of a Markdown link (an inline link, or a
-  reference link whose label a `[label]: url` definition in the note holds, each with a destination markdown-it
-  accepts, so not `javascript:` or `file:` (`isLinkDestination`); lezer makes a `Link` of any `[…]`),
-  also inside emphasis there, renders with `linkify: false` (linkify off for that render of the shared instance),
-  as markdown-it turns no URL in a link's text into a link of its own: `[<b>https://a.dev</b>](https://b.dev)`
-  shows one link, to `b.dev`, and `[<b>https://a.dev</b>]` with no definition keeps its autolink, as in the export.
+  plain click on a link in it does not navigate.
   While the selection touches the span its exact source shows: no
   marker inside it is hidden and no inner widget is built; a click on it puts the cursor there. An unfocused
   editor renders it under the cursor too.

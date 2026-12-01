@@ -2,11 +2,12 @@ import { syntaxTree } from '@codemirror/language'
 import { type EditorState, type Range, StateField, type Text } from '@codemirror/state'
 import { Decoration, type DecorationSet, EditorView, type WidgetType } from '@codemirror/view'
 import type { SyntaxNode, SyntaxNodeRef, Tree } from '@lezer/common'
+import type { Token } from 'markdown-it'
 
 import { HTML_POLICY } from '../../shared/html-policy.ts'
 import { isRelativeLink } from '../../shared/vault-ids.ts'
 import { editorHost, editorTheme } from '../config.ts'
-import { isLinkDestination } from '../render/fragment.ts'
+import { type NoteDefinitions, readDefinitions, readInline } from '../render/fragment.ts'
 import { isInlineImage, linkDestination, renderInlineMarkdown } from '../render/inline.ts'
 import { editorFocused, selectionTouches } from './selection.ts'
 import {
@@ -163,7 +164,7 @@ export function buildPreviewWidgets(state: EditorState): DecorationSet {
         for (const span of inlineHtmlSpans(state, node)) {
           covered.push(span)
           if (selectionTouches(state, span.from, span.to)) continue
-          const widget = new InlineHtmlWidget(doc.sliceString(span.from, span.to), host.resolveAssetUrl, span.inLink)
+          const widget = new InlineHtmlWidget(doc.sliceString(span.from, span.to), host.resolveAssetUrl, span.linkify)
           decorations.push(Decoration.replace({ widget }).range(span.from, span.to))
         }
         return undefined
@@ -281,18 +282,24 @@ const TEXT_SPANS: Record<string, true> = { InlineCode: true, Escape: true }
 interface InlineSpan {
   from: number
   to: number
-  /** Whether the span lies in the text of a Markdown link, where markdown-it turns no URL into a link. */
-  inLink: boolean
+  /**
+   * Whether the span renders with linkify on. It is off where markdown-it reads the span inside a link (the text
+   * of a Markdown link, or between an `<a …>` and its `</a>`), where it turns no URL into a link of its own.
+   */
+  linkify: boolean
 }
 
-/**
- * The unmatched opening tags of one inline parent: a stack of positions per name, and their names in order;
- * and whether the parent lies in (or is) the text of a Markdown link.
- */
+/** A tag pair or void tag of lezer's tree: from its `<` to its last `>`; `close` is where its last tag starts. */
+interface TagPair {
+  from: number
+  close: number
+  to: number
+}
+
+/** The unmatched opening tags of one inline parent: a stack of positions per name, and their names in order. */
 interface OpenTags {
   byName: Map<string, number[]>
   names: string[]
-  inLink: boolean
 }
 
 /**
@@ -315,14 +322,27 @@ interface OpenTags {
  * - A pair stays source when an image in it holds a `<` outside a code span or escape, as in its label: an
  *   image's alt text drops HTML, so it would not show. Tags in an image never pair.
  * - A span inside a later one is dropped for it.
- * - A span in the text of a Markdown link (`isMarkdownLink`), also inside emphasis there, is marked `inLink`,
- *   so it renders with linkify off: markdown-it turns no URL in a link's text into a link of its own.
+ * - A pair renders only when markdown-it agrees with it (`spanLinkify`), checked for the outermost pairs only, so
+ *   a pair inside one that stays source stays source too. markdown-it reads the block's inline source once with
+ *   the note's link reference and footnote definitions (`readBlock`); there it must read both tags of the pair as
+ *   HTML, read every piece of HTML in the pair at a tag of lezer's tree, and read the pair's tokens as it reads
+ *   the pair's source alone, with linkify on or else off. So a pair stays source inside a footnote reference
+ *   label (markdown-it reads no HTML there), when it holds a reference link or a footnote reference (they need
+ *   the note's definitions), and when markdown-it reads HTML in it where lezer's tree has no tag, such as a
+ *   lowercase declaration (`<!doctype …>`).
+ * - A span that agrees only with linkify off renders with linkify off: markdown-it reads it inside a link (the
+ *   text of a Markdown link, or between an `<a …>` and its `</a>`), where it turns no URL into a link of its own.
  *
  * One pass over the block's inline tree (`TreeCursor.iterate`): each tag is pushed and popped once, and the
- * walk reads the source of each other node it does not enter once; those nodes never overlap.
+ * walk reads the source of each other node it does not enter once; those nodes never overlap. For a block with
+ * a pair, markdown-it then reads its inline source once and the source of each span (outermost, so they never
+ * overlap) at most twice; `readBlock` keeps those readings while the block's source and the note's definitions
+ * stay the same.
  */
 function inlineHtmlSpans(state: EditorState, block: SyntaxNode): InlineSpan[] {
-  const spans: InlineSpan[] = []
+  const pairs: TagPair[] = []
+  /** Where each `HTMLTag` outside an image starts. */
+  const tags = new Set<number>()
   /** The open tags of each inline parent entered and not yet left; the last is the current one. */
   const scopes: OpenTags[] = []
   /**
@@ -332,9 +352,9 @@ function inlineHtmlSpans(state: EditorState, block: SyntaxNode): InlineSpan[] {
   let poison = -1
   /** How many `Image` nodes the walk is inside (lezer nests an image in an image label). */
   let imageDepth = 0
-  const push = (span: InlineSpan) => {
-    while ((spans.at(-1)?.from ?? -1) >= span.from) spans.pop()
-    spans.push(span)
+  const push = (pair: TagPair) => {
+    while ((pairs.at(-1)?.from ?? -1) >= pair.from) pairs.pop()
+    pairs.push(pair)
   }
   /** Drops the top opening tag of `open`, returning its position. */
   const drop = (open: OpenTags) => open.byName.get(open.names.pop() as string)?.pop() ?? -1
@@ -345,16 +365,14 @@ function inlineHtmlSpans(state: EditorState, block: SyntaxNode): InlineSpan[] {
         return undefined
       }
       if (INLINE_HTML_SCOPES[node.name]) {
-        if (imageDepth === 0) {
-          const inLink = scopes.at(-1)?.inLink === true || (node.name === 'Link' && isMarkdownLink(state, node.node))
-          scopes.push({ byName: new Map(), names: [], inLink })
-        }
+        if (imageDepth === 0) scopes.push({ byName: new Map(), names: [] })
         return undefined
       }
       if (imageDepth > 0 || node.name !== 'HTMLTag') {
         if (!TEXT_SPANS[node.name] && state.sliceDoc(node.from, node.to).includes('<')) poison = node.from
         return false
       }
+      tags.add(node.from)
       const open = scopes.at(-1) as OpenTags
       const tag = /^<(\/?)([a-z][a-z0-9-]*)/i.exec(state.sliceDoc(node.from, Math.min(node.to, node.from + 40)))
       const name = tag?.[2]?.toLowerCase()
@@ -362,7 +380,7 @@ function inlineHtmlSpans(state: EditorState, block: SyntaxNode): InlineSpan[] {
         poison = node.from
       } else if (!tag[1]) {
         if (VOID_TAGS.has(name)) {
-          push({ from: node.from, to: node.to, inLink: open.inLink })
+          push({ from: node.from, close: node.from, to: node.to })
         } else {
           const stack = open.byName.get(name)
           if (stack) stack.push(node.from)
@@ -378,7 +396,7 @@ function inlineHtmlSpans(state: EditorState, block: SyntaxNode): InlineSpan[] {
         // Opening tags after `from` are left unmatched inside the pair.
         while (open.names.at(-1) !== name) poison = Math.max(poison, drop(open))
         drop(open)
-        if (poison < from) push({ from, to: node.to, inLink: open.inLink })
+        if (poison < from) push({ from, close: node.from, to: node.to })
       }
       return false
     },
@@ -391,69 +409,139 @@ function inlineHtmlSpans(state: EditorState, block: SyntaxNode): InlineSpan[] {
       if (open.names.length > 0) poison = Math.max(poison, drop(open))
     },
   )
+  if (pairs.length === 0) return []
+  const source = inlineSource(state, block)
+  const reading = readBlock(state, source.text)
+  const spans: InlineSpan[] = []
+  for (const pair of pairs) {
+    const linkify = spanLinkify(reading, source, pair, tags)
+    if (linkify !== undefined) spans.push({ from: pair.from, to: pair.to, linkify })
+  }
   return spans
 }
 
-/**
- * Whether `link` (a lezer `Link` node, which lezer makes of any `[…]`) is a link for markdown-it: an inline
- * link (`[text](url)`) whose destination it accepts (`isLinkDestination`), or a reference link (`[text][label]`,
- * `[text][]`, `[text]`) whose label a definition in the document holds.
- */
-function isMarkdownLink(state: EditorState, link: SyntaxNode): boolean {
-  // The link's marks are `[`, `]`, and `(` … `)` for an inline link, with an optional destination after `(`.
-  const close = link.getChildren('LinkMark')[1]
-  if (!close) return false
-  const after = close.nextSibling
-  if (after?.name === 'LinkMark') {
-    const url = after.nextSibling
-    return url?.name !== 'URL' || isLinkDestination(state.sliceDoc(url.from, url.to))
+/** The inline text of a paragraph or heading as markdown-it reads it, and where it starts in the document. */
+interface InlineSource {
+  from: number
+  text: string
+}
+
+/** The inline source of `block`: its text without the marks of a heading, trimmed, as markdown-it takes it. */
+function inlineSource(state: EditorState, block: SyntaxNode): InlineSource {
+  let from = block.from
+  let to = block.to
+  const marks = block.getChildren('HeaderMark')
+  if (block.name.startsWith('ATXHeading')) {
+    from = marks[0]?.to ?? from
+    if (marks.length > 1) to = marks.at(-1)?.from ?? to
+  } else if (block.name.startsWith('SetextHeading')) {
+    to = marks.at(-1)?.from ?? to
   }
-  const full = after?.name === 'LinkLabel' && after.to - after.from > 2
-  const label = full ? state.sliceDoc(after.from + 1, after.to - 1) : state.sliceDoc(link.from + 1, close.from)
-  return referenceLabels(state).has(normalizeLabel(label))
+  const raw = state.sliceDoc(from, to)
+  return { from: from + raw.length - raw.trimStart().length, text: raw.trim() }
 }
 
-/** A reference label as markdown-it compares it (`normalizeReference`): trimmed, spaces collapsed, case folded. */
-function normalizeLabel(label: string): string {
-  return label.trim().replace(/\s+/g, ' ').toLowerCase().toUpperCase()
+/** markdown-it's reading of the inline source of a block (`readBlock`). */
+interface BlockReading {
+  /** Its inline tokens, read with the note's definitions. */
+  tokens: Token[]
+  /** The index in `tokens` of each `html_inline` token, by where it starts in the source. */
+  html: Map<number, number>
+  /** `spanLinkify`'s result for each pair, by the pair's offsets in the source. */
+  spans: Map<string, boolean | undefined>
 }
 
-/** Block nodes that hold other blocks, among them link reference definitions. */
-const DEFINITION_CONTAINERS: Record<string, true> = {
-  Document: true,
-  Blockquote: true,
-  BulletList: true,
-  OrderedList: true,
-  ListItem: true,
-}
-
-/** The last `referenceLabels` result per syntax tree, with the document it was computed for. */
-const labelsByTree = new WeakMap<Tree, { doc: Text; labels: Set<string> }>()
+/** The definitions of each document as markdown-it reads them, with a key that is equal for equal definitions. */
+const definitionsByDoc = new WeakMap<Text, { definitions: NoteDefinitions; key: string }>()
 
 /**
- * The normalized labels of the link reference definitions (`[label]: url`) in the document whose destination
- * markdown-it accepts (`isLinkDestination`); it reads any other as text. One walk over its blocks, entering only
- * blocks that hold blocks; kept per tree, as `detailsConstructs` is.
+ * The block readings for the document read last (`doc`), by inline source: those read for it (`current`) and, when
+ * the document read before it has the same definitions (`key`), those read for that one (`previous`), so a block
+ * an edit left unchanged is not read again.
  */
-function referenceLabels(state: EditorState): Set<string> {
-  const tree = syntaxTree(state)
-  const cached = labelsByTree.get(tree)
-  if (cached?.doc === state.doc) return cached.labels
-  const labels = new Set<string>()
-  tree.iterate({
-    enter(node) {
-      if (node.name === 'LinkReference') {
-        const label = node.node.getChild('LinkLabel')
-        const url = node.node.getChild('URL')
-        if (label && url && isLinkDestination(state.sliceDoc(url.from, url.to))) {
-          labels.add(normalizeLabel(state.sliceDoc(label.from + 1, label.to - 1)))
-        }
-      }
-      return DEFINITION_CONTAINERS[node.name] === true
-    },
-  })
-  labelsByTree.set(tree, { doc: state.doc, labels })
-  return labels
+let readings: {
+  doc: Text | undefined
+  key: string
+  current: Map<string, BlockReading>
+  previous: Map<string, BlockReading>
+} = { doc: undefined, key: '', current: new Map(), previous: new Map() }
+
+/**
+ * markdown-it's reading of `source`, the inline source of a block of the document, with the document's link
+ * reference and footnote definitions (`readDefinitions`, read once per document).
+ */
+function readBlock(state: EditorState, source: string): BlockReading {
+  let note = definitionsByDoc.get(state.doc)
+  if (!note) {
+    const definitions = readDefinitions(state.doc.toString())
+    note = { definitions, key: JSON.stringify([definitions.references, Object.keys(definitions.footnotes)]) }
+    definitionsByDoc.set(state.doc, note)
+  }
+  if (readings.doc !== state.doc) {
+    const previous = readings.key === note.key ? readings.current : new Map<string, BlockReading>()
+    readings = { doc: state.doc, key: note.key, current: new Map(), previous }
+  }
+  let reading = readings.current.get(source) ?? readings.previous.get(source)
+  if (!reading) {
+    const tokens = readInline(source, { definitions: note.definitions })
+    const html = new Map<number, number>()
+    tokens.forEach((token, index) => {
+      if (token.type === 'html_inline' && typeof token.meta?.from === 'number') html.set(token.meta.from, index)
+    })
+    reading = { tokens, html, spans: new Map() }
+  }
+  readings.current.set(source, reading)
+  return reading
+}
+
+/**
+ * Whether `pair` renders with linkify on (`true`) or off (`false`), or `undefined` when it stays source. In the
+ * block's `reading`, both its tags must be `html_inline` tokens at their places, every `html_inline` token between
+ * them must start at one of lezer's `tags`, and the tokens from its first tag to its last must be those markdown-it
+ * reads from the pair's source alone, as the widget renders it: with linkify on, or else with linkify off.
+ */
+function spanLinkify(reading: BlockReading, source: InlineSource, pair: TagPair, tags: Set<number>) {
+  const from = pair.from - source.from
+  const close = pair.close - source.from
+  const to = pair.to - source.from
+  const key = `${from}:${close}:${to}`
+  if (reading.spans.has(key)) return reading.spans.get(key)
+  let result: boolean | undefined
+  const first = reading.html.get(from)
+  const last = reading.html.get(close) ?? -1
+  const end = reading.tokens[last]
+  if (first !== undefined && end && first <= last && close + end.content.length === to) {
+    const inside = reading.tokens.slice(first, last + 1)
+    const unseen = inside.some(
+      (token) => token.type === 'html_inline' && !tags.has(source.from + (token.meta?.from as number)),
+    )
+    if (!unseen) {
+      const text = source.text.slice(from, to)
+      result = [true, false].find((linkify) => sameTokens(inside, readInline(text, { linkify })))
+    }
+  }
+  reading.spans.set(key, result)
+  return result
+}
+
+/** Whether `a` and `b` hold the same tokens, as markdown-it renders them: their nesting level aside. */
+function sameTokens(a: Token[], b: Token[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((token, index) => {
+      const other = b[index] as Token
+      return (
+        token.type === other.type &&
+        token.tag === other.tag &&
+        token.nesting === other.nesting &&
+        token.content === other.content &&
+        token.markup === other.markup &&
+        token.info === other.info &&
+        JSON.stringify(token.attrs) === JSON.stringify(other.attrs) &&
+        sameTokens(token.children ?? [], other.children ?? [])
+      )
+    })
+  )
 }
 
 /** A top-level details construct: its full lines, from the `<details>` line start to the `</details>` line end. */

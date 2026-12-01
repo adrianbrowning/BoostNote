@@ -752,18 +752,20 @@ describe('inline HTML widget', () => {
     expect((globalThis as { pwned?: unknown }).pwned).toBeUndefined()
   })
 
+  /** The bold text and link targets of the first inline HTML widget of `doc` in a mounted editor. */
+  const linksIn = (doc: string) => {
+    const { parent } = mount(doc)
+    const wrap = parent.querySelector('.cm-lp-inline-html')
+    const links = [...(wrap?.querySelectorAll('a[href]') ?? [])].map((a) => a.getAttribute('href'))
+    const result = { bold: wrap?.querySelector('b')?.textContent, links }
+    editor?.destroy()
+    editor = undefined
+    parent.remove()
+    return result
+  }
+  const plain = { bold: 'https://x.dev/a', links: [] }
+
   it('renders a span in link text without linkify, as the export does', () => {
-    const linksIn = (doc: string) => {
-      const { parent } = mount(doc)
-      const wrap = parent.querySelector('.cm-lp-inline-html')
-      const links = [...(wrap?.querySelectorAll('a[href]') ?? [])].map((a) => a.getAttribute('href'))
-      const result = { bold: wrap?.querySelector('b')?.textContent, links }
-      editor?.destroy()
-      editor = undefined
-      parent.remove()
-      return result
-    }
-    const plain = { bold: 'https://x.dev/a', links: [] }
     expect(linksIn('See [<b>https://github.com/x</b>](https://github.com/org/repo)')).toEqual({
       bold: 'https://github.com/x',
       links: [],
@@ -773,6 +775,22 @@ describe('inline HTML widget', () => {
     expect(linksIn('See [![i](i.png) <b>https://x.dev/a</b>](q)')).toEqual(plain)
     expect(linksIn('See [<b>https://x.dev/a</b>][r]\n\n[r]: https://q')).toEqual(plain)
     expect(linksIn('See [<b>https://x.dev/a</b>]\n\n[<B>https://x.dev/a</b>]: https://q')).toEqual(plain)
+    expect(linksIn('See [<b>https://x.dev/a</b>][]\n\n[<b>https://x.dev/a</b>]: https://q')).toEqual(plain)
+    expect(linksIn('See [<b>https://x.dev/a</b>][r]\n\n> [r]: https://q')).toEqual(plain)
+    expect(linksIn('See [<b>https://x.dev/a</b>][r]\n\n- [r]: https://q')).toEqual(plain)
+  })
+
+  it('renders a span without linkify in a link markdown-it reads where lezer reads none', () => {
+    // markdown-it falls back to the link text as a shortcut label when it refuses the destination.
+    expect(linksIn('[<b>https://x.dev/a</b>](javascript:x)\n\n[<b>https://x.dev/a</b>]: https://ok.dev')).toEqual(plain)
+    // `[beta]` is no link without a definition, so markdown-it reads the outer brackets as the link.
+    expect(linksIn('[<b>https://x.dev/a</b> [beta]](https://target.dev)')).toEqual(plain)
+  })
+
+  it('renders a span inside an HTML a element without linkify, as the export does', () => {
+    const bold = { bold: 'https://a.dev', links: [] }
+    expect(linksIn('<a href="x"><!--c--> <b>https://a.dev</b></a>')).toEqual(bold)
+    expect(linksIn('<a href="x"><b>https://a.dev</b> *</a>*')).toEqual(bold)
   })
 
   it('keeps linkify in brackets that are no link, as the export does', () => {

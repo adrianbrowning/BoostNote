@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { ensureSyntaxTree } from '@codemirror/language'
 import { EditorState, type Extension } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { describe, expect, it } from 'vitest'
@@ -723,6 +724,8 @@ describe('inline HTML widgets', () => {
       '<span>*~a<!--c-->b~*</span>',
       // lezer's Autolink takes the `<` of the comment; markdown-it reads the comment as HTML.
       '<span><ab:x<!--c--></span>',
+      // lezer reads a declaration only in upper case, markdown-it in either case.
+      '<span>a <!doctype x> b</span>',
     ]) {
       expect(inline(`Text ${doc} more\n\n‸`), doc).toEqual([])
     }
@@ -743,6 +746,40 @@ describe('inline HTML widgets', () => {
       { inline: true, block: false, text: '<span>`<b>`</span>' },
     ])
     expect(inline('Press <kbd>\\<</kbd> now\n\n‸')).toEqual([{ inline: true, block: false, text: '<kbd>\\<</kbd>' }])
+    expect(inline('Text <span>![`<b>`](x.png)</span> more\n\n‸')).toEqual([
+      { inline: true, block: false, text: '<span>![`<b>`](x.png)</span>' },
+    ])
+    expect(inline('Text <span>![a\\<b](x.png)</span> more\n\n‸')).toEqual([
+      { inline: true, block: false, text: '<span>![a\\<b](x.png)</span>' },
+    ])
+  })
+
+  it('keeps a pair as source inside a footnote reference, as markdown-it reads no HTML there', () => {
+    expect(inline('Text [^<b>n</b>] more\n\n[^<b>n</b>]: note\n\n‸')).toEqual([])
+    // With no definition, markdown-it reads the brackets as text and the tags as HTML.
+    expect(inline('Text [^<b>n</b>] more\n\n‸')).toEqual([{ inline: true, block: false, text: '<b>n</b>' }])
+  })
+
+  it('keeps a pair as source when it holds a reference link or footnote reference, which need the note’s definitions', () => {
+    expect(inline('Text <b>[x][r]</b> more\n\n[r]: https://q\n\n‸')).toEqual([])
+    expect(inline('Text <b>[x][]</b> and <i>[y]</i>\n\n[x]: https://q\n[y]: https://q\n\n‸')).toEqual([])
+    expect(inline('Text <b>[^n]</b> more\n\n[^n]: note\n\n‸')).toEqual([])
+    // With no definitions, markdown-it reads the brackets as text, as the span alone does.
+    expect(inline('Text <b>[x][r]</b> more\n\n‸')).toEqual([{ inline: true, block: false, text: '<b>[x][r]</b>' }])
+    expect(inline('Text <b>[^n]</b> more\n\n‸')).toEqual([{ inline: true, block: false, text: '<b>[^n]</b>' }])
+  })
+
+  it('reads an unchanged block again when an edit elsewhere changes the note’s definitions', () => {
+    const spans = (state: EditorState) => {
+      ensureSyntaxTree(state, state.doc.length, 5000)
+      return decorationList(buildPreviewWidgets(state)).map((range) => state.sliceDoc(range.from, range.to))
+    }
+    const state = markdownState('Text <b>[x][r]</b> more\n\n‸')
+    expect(spans(state)).toEqual(['<b>[x][r]</b>'])
+    const defined = state.update({ changes: { from: state.doc.length, insert: '[r]: https://q' } }).state
+    expect(spans(defined)).toEqual([])
+    const removed = defined.update({ changes: { from: state.doc.length, to: defined.doc.length } }).state
+    expect(spans(removed)).toEqual(['<b>[x][r]</b>'])
   })
 
   it('keeps tags in an image label as source when the label holds a linked or emphasized image', () => {

@@ -259,19 +259,19 @@ export class DetailsWidget extends WidgetType {
  */
 export class InlineHtmlWidget extends WidgetType {
   /**
-   * `inLink`: the span lies in the text of a Markdown link, so it renders with linkify off, as markdown-it
-   * renders a link's text in the note.
+   * `linkify`: whether the span renders with linkify on; off where markdown-it reads the span inside a link in the
+   * note (`inlineHtmlSpans`), where it turns no URL into a link of its own.
    */
   constructor(
     readonly source: string,
     readonly resolveAssetUrl: (relPath: string) => string,
-    readonly inLink: boolean,
+    readonly linkify: boolean,
   ) {
     super()
   }
   eq(other: InlineHtmlWidget): boolean {
     return (
-      other.source === this.source && other.resolveAssetUrl === this.resolveAssetUrl && other.inLink === this.inLink
+      other.source === this.source && other.resolveAssetUrl === this.resolveAssetUrl && other.linkify === this.linkify
     )
   }
   toDOM(view: EditorView): HTMLElement {
@@ -283,7 +283,7 @@ export class InlineHtmlWidget extends WidgetType {
         resolveAssetUrl: this.resolveAssetUrl,
         idPrefix: 'user-content-',
         inline: true,
-        linkify: !this.inLink,
+        linkify: this.linkify,
       }),
     )
     for (const img of wrap.querySelectorAll('img')) img.addEventListener('load', () => view.requestMeasure())

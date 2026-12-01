@@ -1,4 +1,4 @@
-import type { Env } from 'markdown-it'
+import type { Env, Token } from 'markdown-it'
 
 import { codeBlockHtml, createMarkdownIt, escapeHtml, fenceLanguage, mathBlockHtml } from '../../shared/markdown-it.ts'
 import { renderMath } from './math.ts'
@@ -12,8 +12,9 @@ export interface FragmentOptions {
   /** Render `source` as inline content (markdown-it `renderInline`): no paragraph or other block around it. */
   inline?: boolean
   /**
-   * `false` renders with linkify off, as markdown-it renders the text of a link (its label), where it
-   * turns no URL into a link of its own; unset, linkify is on, as in the export.
+   * `false` renders with linkify off, as markdown-it renders text inside a link (the text of a Markdown link, or
+   * text between an `<a …>` and its `</a>`), where it turns no URL into a link of its own; unset, linkify is on,
+   * as in the export.
    */
   linkify?: boolean
 }
@@ -32,6 +33,18 @@ function slot(env: FragmentEnv, tex: string, display: boolean): string {
 }
 
 const md = createMarkdownIt()
+
+// Each `html_inline` token records where it starts in the source it was read from (`meta.from`), so the live
+// preview can tell which tags markdown-it reads as HTML (`readInline`); what renders is unchanged.
+const htmlInline = md.inline.ruler.__rules__.find((rule) => rule.name === 'html_inline')?.fn
+if (!htmlInline) throw new Error('markdown-it has no html_inline rule')
+md.inline.ruler.at('html_inline', (state, silent) => {
+  const from = state.pos
+  if (!htmlInline(state, silent)) return false
+  const token = state.tokens.at(-1)
+  if (!silent && token) token.meta = { from }
+  return true
+})
 
 // `env` is always the `FragmentEnv` that `renderMarkdownFragment` passes to `render`.
 md.renderer.rules.math_inline = (tokens, index, _options, env) => {
@@ -59,33 +72,58 @@ md.renderer.rules.fence = (tokens, index, _options, env) => {
  * Math is rendered with the editor's KaTeX call and inserted after sanitising, through slot tokens
  * carrying a per-render random nonce. A footnote reference renders against the definitions in `source` alone.
  * With `inline` set, `source` renders as inline content, as markdown-it renders the text of a paragraph;
- * with `linkify: false`, it renders with linkify off, as markdown-it renders the text of a link.
+ * with `linkify: false`, it renders with linkify off, as markdown-it renders text inside a link.
  */
 export function renderMarkdownFragment(source: string, options: FragmentOptions): DocumentFragment {
   const nonce = [...crypto.getRandomValues(new Uint8Array(6))].map((b) => b.toString(16).padStart(2, '0')).join('')
   const env: FragmentEnv = { math: [], nonce }
-  let html: string
-  // One instance and its renderer rules for both: linkify goes off for this synchronous render only.
-  const linkify = md.options.linkify
-  if (options.linkify === false) md.set({ linkify: false })
-  try {
-    html = options.inline ? md.renderInline(source, env) : md.render(source, env)
-  } finally {
-    md.set({ linkify })
-  }
+  const html = withLinkify(options.linkify, () =>
+    options.inline ? md.renderInline(source, env) : md.render(source, env),
+  )
   const fragment = sanitizeHtmlFragment(html, { image: options.resolveAssetUrl, idPrefix: options.idPrefix })
   if (env.math.length > 0) fillMathSlots(fragment, env)
   return fragment
 }
 
+/** The definitions of a note that markdown-it reads in every block of it: link references and footnotes. */
+export interface NoteDefinitions {
+  /** The link reference definitions whose destination markdown-it accepts, by normalized label. */
+  references: NonNullable<Env['references']>
+  /** The footnote labels, keyed `:label` as the footnote plugin keys them. */
+  footnotes: Record<string, number>
+}
+
+/** The definitions in `note` (a whole note), read with markdown-it's block rules alone. */
+export function readDefinitions(note: string): NoteDefinitions {
+  const env: Env = {}
+  md.block.parse(note.replaceAll('\0', '\uFFFD'), md, env, [])
+  const footnotes = (env.footnotes as { refs?: Record<string, number> } | undefined)?.refs ?? {}
+  return { references: env.references ?? {}, footnotes }
+}
+
 /**
- * Whether markdown-it accepts `destination` (a link destination as written, `<…>` included) for a link or a
- * reference definition: unescaped and normalized as its link rules do, then through its `validateLink`, which
- * refuses `javascript:`, `vbscript:`, `file:` and non-image `data:` URLs.
+ * markdown-it's inline tokens for `source` (the inline text of a paragraph or heading, or a part of it), read with
+ * the note's `definitions` (unset, none) and linkify on or off (`linkify`, as `renderMarkdownFragment` takes it).
+ * Each `html_inline` token holds its offset in `source` in `meta.from`.
  */
-export function isLinkDestination(destination: string): boolean {
-  const inner = destination.startsWith('<') && destination.endsWith('>') ? destination.slice(1, -1) : destination
-  return md.validateLink(md.normalizeLink(md.utils.unescapeAll(inner)))
+export function readInline(source: string, options: { definitions?: NoteDefinitions; linkify?: boolean }): Token[] {
+  const { definitions } = options
+  // The footnote plugin numbers the labels it meets in `refs`, so each read writes to its own layer over them.
+  const env: Env = definitions
+    ? { references: definitions.references, footnotes: { refs: Object.create(definitions.footnotes) } }
+    : {}
+  return withLinkify(options.linkify, () => md.parseInline(source, env)[0]?.children ?? [])
+}
+
+/** `read()` with linkify off when `linkify` is `false`: one instance and its rules serve both, for this call only. */
+function withLinkify<T>(linkify: boolean | undefined, read: () => T): T {
+  const saved = md.options.linkify
+  if (linkify === false) md.set({ linkify: false })
+  try {
+    return read()
+  } finally {
+    md.set({ linkify: saved })
+  }
 }
 
 /** Replaces each slot token in the text of `root` with its KaTeX markup. */
