@@ -320,7 +320,10 @@ const INLINE_HTML_PARENTS: Record<string, true> = {
   SetextHeading1: true,
   SetextHeading2: true,
 }
-/** Inline nodes inside a paragraph or heading whose `HTMLTag` children pair among themselves. */
+/**
+ * Nodes whose `HTMLTag` children pair among themselves: the paragraph or heading block itself (`blockInlineSpans`
+ * needs its scope for tags directly in the block) and emphasis, strong emphasis, strikethrough and link text in it.
+ */
 const INLINE_HTML_SCOPES: Record<string, true> = {
   ...INLINE_HTML_PARENTS,
   Emphasis: true,
@@ -421,13 +424,13 @@ interface OpenTags {
  * - An allow-listed closing tag pairs with the innermost unmatched opening tag of its name, as HTML nests them.
  *   An opening tag with no closing tag, and a closing tag with no opening tag, stay source.
  * - A pair stays source when it holds HTML that lezer's tree and markdown-it may read differently: any node
- *   in it other than an inline parent, an image, a code span (`InlineCode`) or a backslash escape (`Escape`),
- *   whose source holds a `<`. That covers a comment, a processing instruction and HTML that lezer keeps
- *   opaque, such as inside a superscript (`^…^`) or subscript (`~…~`) run, which markdown-it reads as HTML;
- *   code spans and escapes are excepted, as markdown-it escapes them.
- * - A pair stays source when it holds a tag not on `HTML_POLICY.allowedTags` (`<script>`, `<blink>`), an
- *   unmatched tag or a pair that stays source. Opening tags left unmatched inside a pair are dropped, so they
- *   never pair across its closing tag.
+ *   in it, other than an inline parent, an image, an `HTMLTag` (the tag rules below apply to tags), a code span
+ *   (`InlineCode`) or a backslash escape (`Escape`), whose source holds a `<`. That covers a comment, a
+ *   processing instruction and HTML that lezer keeps opaque, such as inside a superscript (`^…^`) or subscript
+ *   (`~…~`) run, which markdown-it reads as HTML; code spans and escapes are excepted, as markdown-it escapes them.
+ * - A pair stays source when it holds a tag not in `INLINE_TAGS` (off `HTML_POLICY.allowedTags`, as `<script>` or
+ *   `<blink>`, or block-level, as `<div>`), an unmatched tag or a pair that stays source. Opening tags left
+ *   unmatched inside a pair are dropped, so they never pair across its closing tag.
  * - A pair stays source when an image in it holds a `<` outside a code span or escape, as in its label: an
  *   image's alt text drops HTML, so it would not show. Tags in an image never pair.
  * - A span inside a later one is dropped for it.
