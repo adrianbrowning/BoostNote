@@ -109,9 +109,10 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  *
  * - **Elements.** Each element name that starts an HTML block is scanned on its own, by the rules below for the
  *   tags of that name only; tags of other names never count. Of the constructs of all names, one inside or
- *   overlapping an earlier one is left out, so a `<details>` construct inside a `<div>` one is part of the div's
- *   widget. An HTML block whose first tag is off the allow-list (`<script>`, `<style>`, `<iframe>`) or that starts
- *   with a comment or an end tag opens no construct, and HTML in a blockquote or list item is no top-level block.
+ *   overlapping an earlier one that renders is left out, so a `<details>` construct inside a rendered `<div>` one
+ *   is part of the div's widget. An HTML block whose first tag is off the allow-list (`<script>`, `<style>`,
+ *   `<iframe>`) or that starts with a comment or an end tag opens no construct, and HTML in a blockquote or list
+ *   item is no top-level block.
  * - **Stand-in HTML.** The scan reads one text standing in for markdown-it's HTML: HTML blocks and inline HTML
  *   as written, `<block>`…`</block>` around every other block (a name off the allow-list: it ends a tag left
  *   open as markdown-it's block tags do, but is no element of the note), `"">` at the start of markup that
@@ -133,22 +134,24 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  *   first character of an HTML block. It ends at the last line of the first block that ends with every
  *   top-level element of its name opened since then closed, so sections written back to back in one HTML block
  *   form one construct. When no block end closes them all, a construct whose own end tag came ends at the last
- *   block that ended with all its sections closed. An unclosed construct and one nested in another are left
- *   out. A void element (`VOID_ELEMENTS`, such as `<img>` or `<hr>`) has no end tag: a construct it opens ends
- *   at the block holding its start tag's `>`.
- * - **Inner tags.** A construct of any element but `details` stays source when it holds a tag off the allow-list
- *   (`<script>`, `<style>`, `<blink>`) or an unmatched one: a start tag of a non-void element with no end tag of its
- *   name in nesting order, an end tag with no start tag, or an end tag of a void element. Every tag the scan reads
- *   in it counts (the stand-in `<block>` tags do not), in any block and scope. A construct that stays source still
- *   covers its lines, so a construct inside it stays source too. The inner tags of a `<details>` construct are not
- *   checked: it renders by the rules above alone.
+ *   block that ended with all its sections closed. An unclosed construct is left out, and so is one nested in
+ *   another that renders. A void element (`VOID_ELEMENTS`, such as `<img>` or `<hr>`) has no end tag: a construct
+ *   it opens ends at the block holding its start tag's `>`.
+ * - **Inner tags.** A construct of any element but `details` stays source when it holds an HTML comment
+ *   (`<!-- -->`, which stays source in the editor), a tag off the allow-list (`<script>`, `<style>`, `<blink>`) or
+ *   an unmatched one: a start tag of a non-void element with no end tag of its name in nesting order, an end tag
+ *   with no start tag, or an end tag of a void element. Every comment and tag the scan reads in it counts (the
+ *   stand-in `<block>` tags do not), in any block and scope; a processing instruction, declaration or CDATA section
+ *   does not. A construct that stays source shows its own tags as source, and the constructs inside it render by
+ *   these rules, as inside an unclosed one. The inner tags and comments of a `<details>` construct are not checked:
+ *   it renders by the rules above alone.
  *
  * Every pass is linear in the note length: one iterative walk of the syntax tree builds the stand-in HTML
  * (`standInHtml`), and one scan per element name that starts an HTML block (at most the allow-list's length) reads
- * its tags (`elementConstructs`), pushing and popping each open element once and checking the tags of each
- * construct once (`holdsMatchedTags`). The result depends only on the document and its syntax tree, so it is kept
- * per tree (`perTree`): a selection-only transaction, or a second caller for the same state, gets it without a new
- * scan.
+ * its tags (`elementConstructs`), pushing and popping each open element once, and one pass over the tags read in
+ * each scan tells in constant time whether a construct holds only matched tags (`matchedTagRanges`). The result
+ * depends only on the document and its syntax tree, so it is kept per tree (`perTree`): a selection-only
+ * transaction, or a second caller for the same state, gets it without a new scan.
  */
 export const htmlConstructs: (state: EditorState) => readonly HtmlConstruct[] = perTree((state) => {
   const standIn = standInHtml(state)
@@ -160,13 +163,13 @@ export const htmlConstructs: (state: EditorState) => readonly HtmlConstruct[] = 
     for (const construct of elementConstructs(standIn, restarts, name)) found.set(construct.from, construct)
   }
   const outermost: HtmlConstruct[] = []
-  /** The end of the last construct met, rendered or not: a construct inside it is left out. */
+  /** The end of the last construct that renders: a construct inside or overlapping it is left out. */
   let claimed = -1
   for (const block of blocks) {
     const construct = found.get(block.from)
-    if (!construct || construct.from < claimed) continue
+    if (!construct?.renders || construct.from < claimed) continue
     claimed = construct.to
-    if (construct.renders) outermost.push({ from: construct.from, to: construct.to })
+    outermost.push({ from: construct.from, to: construct.to })
   }
   return outermost
 })
@@ -185,9 +188,9 @@ function openerNames(html: string, blocks: readonly StandInBlock[]): Set<string>
 }
 
 /**
- * The constructs that `name` opens, outermost only, in document order, by the rules of `htmlConstructs` for the
- * tags of `name` alone. `restarts` holds where each HTML block starts in `html`. Unless `name` is `details`, a
- * construct holding a tag off the allow-list or an unmatched tag (`holdsMatchedTags`) does not render.
+ * Every construct that `name` opens, nested ones included, in document order, by the rules of `htmlConstructs` for
+ * the tags of `name` alone. `restarts` holds where each HTML block starts in `html`. Unless `name` is `details`, a
+ * construct holding a tag off the allow-list or an unmatched tag (`matchedTagRanges`) does not render.
  */
 function elementConstructs(
   { html, blocks, scopes, wrappers }: StandIn,
@@ -302,26 +305,24 @@ function elementConstructs(
         depth++
       }
     },
+    (start) => {
+      if (checked) tags.push({ start, name: '', closing: false })
+    },
   )
   reach(html.length)
   settle(blocks[current]?.to ?? 0)
-  const outermost: FoundConstruct[] = []
-  /** Index in `blocks` of the last block of the construct being checked. */
-  let last = 0
-  /** Index in `tags` of the first tag at or after the start of the construct being checked. */
-  let first = 0
+  const matched = checked ? matchedTagRanges(tags) : undefined
+  const constructs: FoundConstruct[] = []
   for (const { from, start, to, fallback } of openers) {
     const end = to ?? fallback
-    if (end === undefined || from < (outermost.at(-1)?.to ?? -1)) continue
-    let renders = true
-    if (checked) {
-      while ((blocks[last]?.to ?? end) < end) last++
-      while ((tags[first]?.start ?? start) < start) first++
-      renders = holdsMatchedTags(tags, first, blocks[last + 1]?.start ?? html.length)
-    }
-    outermost.push({ from, to: end, renders })
+    if (end === undefined) continue
+    // A nested construct ends before the one around it, so the ends are not in order: each is looked up.
+    const after = blocks[firstIndex(blocks, end, (block) => block.to) + 1]?.start ?? html.length
+    const firstTag = firstIndex(tags, start, (tag) => tag.start)
+    const endTag = firstIndex(tags, after, (tag) => tag.start)
+    constructs.push({ from, to: end, renders: !matched || matched(firstTag, endTag) })
   }
-  return outermost
+  return constructs
 }
 
 /** A construct of one element (`elementConstructs`); `renders` is false when its tags keep it source. */
@@ -329,32 +330,79 @@ interface FoundConstruct extends HtmlConstruct {
   renders: boolean
 }
 
-/** A start or end tag that `scanTags` read: where it starts in the stand-in HTML and its name in lower case. */
+/**
+ * A start or end tag that `scanTags` read: where it starts in the stand-in HTML and its name in lower case. An HTML
+ * comment (`<!-- -->`) is read as a tag with an empty name, which is off the allow-list, so a construct holding one
+ * stays source (HTML comments stay source in the editor).
+ */
 interface ReadTag {
   start: number
   name: string
   closing: boolean
 }
 
-/**
- * Whether the tags of `tags` from index `first` up to the one starting at `end` of the stand-in HTML are all on the
- * allow-list (`OPENER_TAGS`) and matched: every start tag of a non-void element closed by an end tag of its name, in
- * nesting order, and no end tag without its start tag or of a void element.
- */
-function holdsMatchedTags(tags: readonly ReadTag[], first: number, end: number): boolean {
-  const open: string[] = []
-  for (let index = first; (tags[index]?.start ?? end) < end; index++) {
-    const { name, closing } = tags[index] as ReadTag
-    if (!OPENER_TAGS.has(name)) return false
-    if (VOID_ELEMENTS.has(name)) {
-      if (closing) return false
-    } else if (!closing) {
-      open.push(name)
-    } else if (open.pop() !== name) {
-      return false
-    }
+/** The first index of `items`, ascending by `key`, whose key is at least `value`; `items.length` for none. */
+function firstIndex<T>(items: readonly T[], value: number, key: (item: T) => number): number {
+  let low = 0
+  let high = items.length
+  while (low < high) {
+    const middle = (low + high) >>> 1
+    if (key(items[middle] as T) < value) low = middle + 1
+    else high = middle
   }
-  return open.length === 0
+  return low
+}
+
+/**
+ * For the tags of one scan, in document order, a test of whether the tags from index `first` up to index `end`
+ * (exclusive) are all on the allow-list (`OPENER_TAGS`) and matched: every start tag of a non-void element closed by
+ * an end tag of its name, in nesting order, and no comment, no end tag without its start tag and no end tag of a void
+ * element. One pass matches the tags of the whole scan with one stack of open elements and counts the faults: a tag
+ * off the allow-list (a comment included), an end tag of a void element, and an end tag that does not close the
+ * innermost open element. Up to a
+ * fault, the stack above the elements open at `first` holds just what the tags from `first` opened, so they match
+ * when none of them is a fault, as many elements are open at `end` as at `first`, and the innermost element open at
+ * `first` is not closed before `end`. Each test then takes constant time, so the nested constructs of a scan cost
+ * no tag reads of their own.
+ */
+function matchedTagRanges(tags: readonly ReadTag[]): (first: number, end: number) => boolean {
+  const count = tags.length
+  /** Number of faults before each index. */
+  const faults = new Int32Array(count + 1)
+  /** Number of open elements before each index. */
+  const depth = new Int32Array(count + 1)
+  /** Index of the start tag of the innermost element open before each index, or -1. */
+  const innermost = new Int32Array(count + 1)
+  /** Index of the end tag that closes the element each start tag opens; `count` while it is not closed. */
+  const closedAt = new Int32Array(count).fill(count)
+  const open: number[] = []
+  tags.forEach(({ name, closing }, index) => {
+    depth[index] = open.length
+    innermost[index] = open.at(-1) ?? -1
+    let fault = false
+    if (!OPENER_TAGS.has(name)) {
+      fault = true
+    } else if (VOID_ELEMENTS.has(name)) {
+      fault = closing
+    } else if (!closing) {
+      open.push(index)
+    } else if (tags[open.at(-1) ?? -1]?.name === name) {
+      closedAt[open.pop() as number] = index
+    } else {
+      fault = true
+    }
+    faults[index + 1] = (faults[index] as number) + (fault ? 1 : 0)
+  })
+  depth[count] = open.length
+  innermost[count] = open.at(-1) ?? -1
+  return (first, end) => {
+    const outer = innermost[first] as number
+    return (
+      faults[end] === faults[first] &&
+      depth[end] === depth[first] &&
+      (outer === -1 || (closedAt[outer] as number) >= end)
+    )
+  }
 }
 
 /** A top-level block in the stand-in HTML. */
@@ -462,8 +510,9 @@ function standInHtml(state: EditorState): StandIn {
 
 /**
  * Calls `onTag` with the start, the end (after its `>`), the name (in lower case) and the kind of each start and end
- * tag that the browser's HTML tokenizer reads in `html`, in one linear pass. Like that tokenizer it skips
- * comments (`<!-->` and `<!--->` are whole comments, `-->` and `--!>` end one), bogus comments up to the first
+ * tag that the browser's HTML tokenizer reads in `html`, and `onComment` with the start of each comment (`<!--`), in
+ * one linear pass. Like that tokenizer it skips comments (`<!-->` and `<!--->` are whole comments, `-->` and `--!>`
+ * end one), bogus comments up to the first
  * `>` (`<?…`, `<!…` such as `<![CDATA[…`, and `</` before a non-letter), attribute values (quoted only right
  * after `=`), and the content of raw-text elements up to an end tag of the same name (script with its escaped
  * and double-escaped states; plaintext runs to the end). A tag name runs to a space, `/` or `>`, and a tag that
@@ -476,6 +525,7 @@ function scanTags(
   restarts: readonly number[],
   mayRestart: () => boolean,
   onTag: (start: number, end: number, name: string, closing: boolean) => void,
+  onComment: (start: number) => void,
 ): void {
   let nextRestart = 0
   /** The first offset of `restarts` after `from` when scanning may start afresh there, else the text's length. */
@@ -488,7 +538,9 @@ function scanTags(
     let resume: number
     if (next === '!') {
       const limit = limitAfter(at)
-      resume = html.startsWith('--', at + 2) ? commentEnd(html, at + 4, limit) : bogusCommentEnd(html, at + 2, limit)
+      const comment = html.startsWith('--', at + 2)
+      if (comment) onComment(at)
+      resume = comment ? commentEnd(html, at + 4, limit) : bogusCommentEnd(html, at + 2, limit)
     } else if (next === '?') {
       resume = bogusCommentEnd(html, at + 2, limitAfter(at))
     } else {

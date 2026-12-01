@@ -29,6 +29,9 @@ describe('HTML block widgets', () => {
     '<style>p{}</style>',
     '<iframe src="https://x"></iframe>',
     '<div>\n\nbody',
+    '<div>\n<!-- TODO: fix -->\nHello\n</div>',
+    '<div>\n\n<!-- c -->\n\n</div>',
+    '<div>\n\nText <!-- c --> more\n\n</div>',
     '<!-- c -->',
     '> <div>\n>\n> x\n>\n> </div>',
     '> <div>x</div>',
@@ -89,9 +92,28 @@ describe('HTML block widgets', () => {
     '<div><script>alert(1)</script></div>',
     '<div>\n\n<style>p{}</style>\n\n</div>',
     '<div>\n\nPress <blink>K</blink>\n\n</div>',
-    '<div>\n\n<details>\n<summary>S</summary>\n\n<span>\n\n</details>\n\n</div>',
   ])('keeps a construct holding an unmatched or disallowed tag as source: %j', (block) => {
     expect(widgets(`${block}\n\nafter‸`)).toEqual([])
+  })
+
+  it('renders a details construct holding an HTML comment, whose inner tags are not checked', () => {
+    const details = '<details>\n<summary>S</summary>\n\n<!-- c -->\n\nbody\n\n</details>'
+    expect(texts(`${details}\n\nafter‸`)).toEqual([details])
+  })
+
+  it.each([
+    [
+      '<div>\n\n<details>\n<summary>S</summary>\n\nbody\n\n</details>\n\n<span>\n\n</div>',
+      '<details>\n<summary>S</summary>\n\nbody\n\n</details>',
+    ],
+    [
+      '<div>\n\n<details>\n<summary>S</summary>\n\n<span>\n\n</details>\n\n</div>',
+      '<details>\n<summary>S</summary>\n\n<span>\n\n</details>',
+    ],
+    ['<div>\n\n<p>\n\nHello\n\n</p>\n\n<span>\n\n</div>', '<p>\n\nHello\n\n</p>'],
+    ['<div>\n\n<div>\n\ninner\n\n</div>\n\n<span>\n\n</div>', '<div>\n\ninner\n\n</div>'],
+  ])('renders the construct inside %j, kept as source, as inside an unclosed one', (doc, inner) => {
+    expect(texts(`${doc}\n\nafter‸`)).toEqual([inner])
   })
 
   it('renders a construct whose inner tags are all allow-listed and matched', () => {
@@ -140,6 +162,22 @@ describe('HTML block widgets', () => {
       1000,
     )
     expect(counts).toEqual({ 1000: 1001, 4000: 4001 })
+    expect(ratio).toBeLessThan(8)
+  })
+
+  it('checks the tags of thousands of nested constructs kept as source in linear time', () => {
+    const results: Record<number, string[]> = {}
+    const ratio = growthRatio(
+      (size) => ({
+        size,
+        state: parsed(`${'<div>\n\n'.repeat(size)}<span>\n\n${'</div>\n\n'.repeat(size)}${DIV}\n\nafter`),
+      }),
+      ({ size, state }) => {
+        results[size] = widgetTexts(state)
+      },
+      1000,
+    )
+    expect(results).toEqual({ 1000: [DIV], 4000: [DIV] })
     expect(ratio).toBeLessThan(8)
   })
 })
