@@ -721,6 +721,8 @@ describe('inline HTML widgets', () => {
       '<span>~<script>x</script>~</span>',
       '<span>^<kbd>a^</span>',
       '<span>*~a<!--c-->b~*</span>',
+      // lezer's Autolink takes the `<` of the comment; markdown-it reads the comment as HTML.
+      '<span><ab:x<!--c--></span>',
     ]) {
       expect(inline(`Text ${doc} more\n\n‸`), doc).toEqual([])
     }
