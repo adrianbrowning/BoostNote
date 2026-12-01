@@ -313,8 +313,8 @@ function inlineHtmlSpans(state: EditorState, block: SyntaxNode): InlineSpan[] {
    * before it stays source.
    */
   let poison = -1
-  /** Whether the walk is inside an `Image` (images do not nest). */
-  let inImage = false
+  /** How many `Image` nodes the walk is inside (lezer nests an image in an image label). */
+  let imageDepth = 0
   const push = (span: InlineSpan) => {
     while ((spans.at(-1)?.from ?? -1) >= span.from) spans.pop()
     spans.push(span)
@@ -323,8 +323,8 @@ function inlineHtmlSpans(state: EditorState, block: SyntaxNode): InlineSpan[] {
   const drop = (open: OpenTags) => open.byName.get(open.names.pop() as string)?.pop() ?? -1
   block.cursor().iterate(
     (node) => {
-      if (node.name === 'Image') inImage = true
-      if (inImage) {
+      if (node.name === 'Image') imageDepth++
+      if (imageDepth > 0) {
         if (node.name === 'HTMLTag' || node.name === 'Comment' || node.name === 'ProcessingInstruction') {
           poison = node.from
         }
@@ -364,8 +364,9 @@ function inlineHtmlSpans(state: EditorState, block: SyntaxNode): InlineSpan[] {
       return false
     },
     (node) => {
-      if (node.name === 'Image') inImage = false
-      if (inImage || !INLINE_HTML_SCOPES[node.name]) return
+      if (node.name === 'Image') imageDepth--
+      else if (imageDepth > 0) return
+      if (!INLINE_HTML_SCOPES[node.name]) return
       const open = scopes.pop() as OpenTags
       // An opening tag still open when its parent ends is unmatched, inside any pair around the parent.
       if (open.names.length > 0) poison = Math.max(poison, drop(open))

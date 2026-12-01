@@ -728,6 +728,35 @@ describe('inline HTML widgets', () => {
     ])
   })
 
+  it('keeps tags in an image label as source when the label holds a linked or emphasized image', () => {
+    for (const doc of [
+      '![[![a](b.png)](c) <kbd>K</kbd>](d.png)',
+      '![*![a](b.png)* <kbd>K</kbd>](d.png)',
+      '![**![a](b.png)** <kbd>K</kbd>](d.png)',
+      '[![**![](x.png)**]**',
+    ]) {
+      expect(() => buildPreviewWidgets(markdownState(`intro\n\n${doc} <kbd>J</kbd>\n\n‸`)), doc).not.toThrow()
+      expect(
+        inline(`intro\n\n${doc} <kbd>J</kbd>\n\n‸`).filter((w) => w.inline),
+        doc,
+      ).toEqual([{ inline: true, block: false, text: '<kbd>J</kbd>' }])
+    }
+  })
+
+  it('never throws on odd nestings of images, links and emphasis', () => {
+    const parts = ['![', '[', '](x.png)', '](c)', '*', '**', '~~', '<kbd>', '</kbd>', ']', ' ']
+    let seed = 1
+    const next = () => {
+      seed = (seed * 48271) % 2147483647
+      return seed
+    }
+    for (let i = 0; i < 400; i++) {
+      let doc = ''
+      for (let j = 0; j < 14; j++) doc += parts[next() % parts.length]
+      expect(() => buildPreviewWidgets(markdownState(`intro\n\n${doc}\n\n‸`)), doc).not.toThrow()
+    }
+  })
+
   it('shows the source while the selection touches the span', () => {
     const doc = 'Press <kbd>Ctrl</kbd> now'
     const from = doc.indexOf('<kbd>')
