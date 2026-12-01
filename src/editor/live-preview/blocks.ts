@@ -273,6 +273,8 @@ const INLINE_HTML_SCOPES: Record<string, true> = {
 const INLINE_TAGS = new Set(HTML_POLICY.allowedTags)
 /** Allow-listed void tags, each a span on its own. */
 const VOID_TAGS = new Set(['br', 'img', 'wbr'].filter((tag) => INLINE_TAGS.has(tag)))
+/** Inline nodes whose `<` markdown-it escapes as text, so they never hide HTML from a span. */
+const TEXT_SPANS: Record<string, true> = { InlineCode: true, Escape: true }
 
 /** An inline HTML span in the document: from the `<` of its opening tag to the `>` of its closing one. */
 interface InlineSpan {
@@ -295,14 +297,20 @@ interface OpenTags {
  * - An allow-listed void tag (`br`, `img`, `wbr`) is a span on its own.
  * - An allow-listed closing tag pairs with the innermost unmatched opening tag of its name, as HTML nests them.
  *   An opening tag with no closing tag, and a closing tag with no opening tag, stay source.
- * - A pair stays source when it holds a comment, a processing instruction, a tag not on
- *   `HTML_POLICY.allowedTags` (`<script>`, `<blink>`), an unmatched tag or a pair that stays source. Opening tags
- *   left unmatched inside a pair are dropped, so they never pair across its closing tag.
- * - A pair stays source when an image label in it holds any HTML: an image's alt text drops HTML, so it would
- *   not show. Tags in an image label never pair.
+ * - A pair stays source when it holds HTML that lezer's tree and markdown-it may read differently: any node
+ *   in it other than an inline parent, an image, a code span (`InlineCode`) or a backslash escape (`Escape`),
+ *   whose source holds a `<`. That covers a comment, a processing instruction and HTML that lezer keeps
+ *   opaque, such as inside a superscript (`^…^`) or subscript (`~…~`) run, which markdown-it reads as HTML;
+ *   code spans and escapes are excepted, as markdown-it escapes them.
+ * - A pair stays source when it holds a tag not on `HTML_POLICY.allowedTags` (`<script>`, `<blink>`), an
+ *   unmatched tag or a pair that stays source. Opening tags left unmatched inside a pair are dropped, so they
+ *   never pair across its closing tag.
+ * - A pair stays source when an image in it holds a `<` outside a code span or escape, as in its label: an
+ *   image's alt text drops HTML, so it would not show. Tags in an image never pair.
  * - A span inside a later one is dropped for it.
  *
- * One pass over the block's inline tree (`TreeCursor.iterate`): each tag is pushed and popped once.
+ * One pass over the block's inline tree (`TreeCursor.iterate`): each tag is pushed and popped once, and the
+ * walk reads the source of each other node it does not enter once; those nodes never overlap.
  */
 function inlineHtmlSpans(state: EditorState, block: SyntaxNode): InlineSpan[] {
   const spans: InlineSpan[] = []
@@ -323,19 +331,18 @@ function inlineHtmlSpans(state: EditorState, block: SyntaxNode): InlineSpan[] {
   const drop = (open: OpenTags) => open.byName.get(open.names.pop() as string)?.pop() ?? -1
   block.cursor().iterate(
     (node) => {
-      if (node.name === 'Image') imageDepth++
-      if (imageDepth > 0) {
-        if (node.name === 'HTMLTag' || node.name === 'Comment' || node.name === 'ProcessingInstruction') {
-          poison = node.from
-        }
+      if (node.name === 'Image') {
+        imageDepth++
         return undefined
       }
       if (INLINE_HTML_SCOPES[node.name]) {
-        scopes.push({ byName: new Map(), names: [] })
+        if (imageDepth === 0) scopes.push({ byName: new Map(), names: [] })
         return undefined
       }
-      if (node.name === 'Comment' || node.name === 'ProcessingInstruction') poison = node.from
-      if (node.name !== 'HTMLTag') return false
+      if (imageDepth > 0 || node.name !== 'HTMLTag') {
+        if (!TEXT_SPANS[node.name] && state.sliceDoc(node.from, node.to).includes('<')) poison = node.from
+        return false
+      }
       const open = scopes.at(-1) as OpenTags
       const tag = /^<(\/?)([a-z][a-z0-9-]*)/i.exec(state.sliceDoc(node.from, Math.min(node.to, node.from + 40)))
       const name = tag?.[2]?.toLowerCase()

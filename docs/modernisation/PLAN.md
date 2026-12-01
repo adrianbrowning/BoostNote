@@ -189,14 +189,20 @@ returns `{ view, setDoc(doc, { preserveSelection }), setReadOnly, setTheme, focu
   `wbr`) is a span on its own. A closing tag on `HTML_POLICY.allowedTags` pairs with the innermost unmatched
   opening tag of its name in its parent, as HTML nests them (each parent keeps a stack of open positions per
   name), so `<span>a <span>b</span> c</span>` is one span and in `<b>x <b>y</b>` only `<b>y</b>` is. A pair
-  stays source when anything between its tags, in its parent or a parent inside it, is a comment, a processing
-  instruction, a tag off the allow-list (`<script>`, `<blink>`), a closing tag with no opening tag, an opening
-  tag left unmatched (when the closing tag pairs, open tags after its opener are dropped, so tags never pair
-  across it; an opening tag still open when its parent ends counts the same), a pair that stays source, or any
-  HTML in an image label (alt text drops HTML; tags there never pair). An unmatched tag, a tag off the
-  allow-list, a comment and inline HTML in a blockquote or list item stay source.
+  stays source when anything between its tags, in its parent or a parent inside it, is a tag off the allow-list
+  (`<script>`, `<blink>`), a closing tag with no opening tag, an opening tag left unmatched (when the closing
+  tag pairs, open tags after its opener are dropped, so tags never pair across it; an opening tag still open
+  when its parent ends counts the same), a pair that stays source, or any other node whose source holds a `<`:
+  every node that is not an inline parent, an `Image`, an `HTMLTag`, a code span (`InlineCode`) or a backslash
+  escape (`Escape`), which markdown-it escapes. That one rule covers a comment, a processing instruction and
+  HTML that lezer keeps opaque but markdown-it reads, as in a superscript (`^a<!--c-->b^`) or subscript
+  (`~<script>x</script>~`) run, so HTML that lezer does not see never hides inside a rendered span. In
+  an image, any node whose source holds a `<` (code spans and escapes excepted) keeps the pair as source (alt
+  text drops HTML; tags there never pair). An unmatched tag, a tag off the allow-list, a comment and inline
+  HTML in a blockquote or list item stay source.
   Only the outermost span renders. One non-recursive pass over the block's inline tree
-  (`TreeCursor.iterate`, each tag pushed and popped once, no rescans), linear in its length. The widget
+  (`TreeCursor.iterate`, each tag pushed and popped once, each other node's source read once, no rescans),
+  linear in its length. The widget
   is `renderMarkdownFragment` with `inline: true` (markdown-it `renderInline`) of the span's source, with
   relative images through `resolveAssetUrl` and `idPrefix: 'user-content-'`, in a `cm-lp-rendered` span, so a
   plain click on a link in it does not navigate. While the selection touches the span its exact source shows: no

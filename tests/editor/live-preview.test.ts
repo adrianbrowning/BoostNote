@@ -716,6 +716,11 @@ describe('inline HTML widgets', () => {
       '<span>*<kbd>a*</span>',
       '<b>a <i>b <!-- c --></i></b>',
       '<b>1<i>2</b>3</i>',
+      // Superscript and subscript runs are opaque in lezer's tree, but markdown-it reads HTML in them.
+      '<span>^a<!--c-->b^</span>',
+      '<span>~<script>x</script>~</span>',
+      '<span>^<kbd>a^</span>',
+      '<span>*~a<!--c-->b~*</span>',
     ]) {
       expect(inline(`Text ${doc} more\n\n‸`), doc).toEqual([])
     }
@@ -726,6 +731,16 @@ describe('inline HTML widgets', () => {
     expect(inline('Text <span>*![<script>x</script>](x.png)*</span> more\n\n‸')).toEqual([
       { inline: false, block: false, text: '![<script>x</script>](x.png)' },
     ])
+    expect(inline('Text <span>![^a<!--c-->b^](x.png)</span> more\n\n‸')).toEqual([
+      { inline: false, block: false, text: '![^a<!--c-->b^](x.png)' },
+    ])
+  })
+
+  it('still renders a pair that holds a `<` in a code span or a backslash escape', () => {
+    expect(inline('Text <span>`<b>`</span> more\n\n‸')).toEqual([
+      { inline: true, block: false, text: '<span>`<b>`</span>' },
+    ])
+    expect(inline('Press <kbd>\\<</kbd> now\n\n‸')).toEqual([{ inline: true, block: false, text: '<kbd>\\<</kbd>' }])
   })
 
   it('keeps tags in an image label as source when the label holds a linked or emphasized image', () => {
