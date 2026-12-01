@@ -734,6 +734,8 @@ describe('inline HTML widgets', () => {
       '![*![a](b.png)* <kbd>K</kbd>](d.png)',
       '![**![a](b.png)** <kbd>K</kbd>](d.png)',
       '[![**![](x.png)**]**',
+      '![x ![y](a.png) <kbd>K</kbd>](b.png)',
+      '<span>![x ![y](a.png) <kbd>K</kbd>](b.png) q</span>',
     ]) {
       expect(() => buildPreviewWidgets(markdownState(`intro\n\n${doc} <kbd>J</kbd>\n\n‸`)), doc).not.toThrow()
       expect(
