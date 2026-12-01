@@ -141,7 +141,8 @@ export function buildPreviewWidgets(state: EditorState): DecorationSet {
       continue
     }
     if (spanConstruct(span)) continue
-    const widget = new InlineHtmlWidget(doc.sliceString(span.from, span.to), host.resolveAssetUrl, span.linkify)
+    const source = doc.sliceString(span.from, span.to)
+    const widget = new InlineHtmlWidget(source, host.resolveAssetUrl, span.linkify, span.lineBreaks)
     decorations.push(Decoration.replace({ widget }).range(span.from, span.to))
   }
   /** Nodes inside a span are under its widget or, while the selection touches it, its exact source. */
@@ -327,22 +328,73 @@ const INLINE_HTML_SCOPES: Record<string, true> = {
   Strikethrough: true,
   Link: true,
 }
-/** Tags of `HTML_POLICY` that an inline span may open; a Set, as the key is a tag name from note text. */
-const INLINE_TAGS = new Set(HTML_POLICY.allowedTags)
-/** Allow-listed void tags, each a span on its own. */
-const VOID_TAGS = new Set(['br', 'img', 'wbr'].filter((tag) => INLINE_TAGS.has(tag)))
+/**
+ * HTML's phrasing-content tags (its inline elements). Of `HTML_POLICY.allowedTags`, only these pair inline, so a
+ * block-level tag written in a paragraph or heading (`<div>`, `<table>`, `<details>`) stays source.
+ */
+const PHRASING_TAGS = [
+  'a',
+  'abbr',
+  'b',
+  'bdi',
+  'bdo',
+  'br',
+  'cite',
+  'code',
+  'data',
+  'del',
+  'dfn',
+  'em',
+  'i',
+  'img',
+  'input',
+  'ins',
+  'kbd',
+  'mark',
+  'q',
+  'rb',
+  'rp',
+  'rt',
+  'rtc',
+  'ruby',
+  's',
+  'samp',
+  'small',
+  'span',
+  'strong',
+  'sub',
+  'sup',
+  'time',
+  'u',
+  'var',
+  'wbr',
+]
+/** Tags that an inline span may open: allow-listed phrasing tags. A Set, as the key is a tag name from note text. */
+const INLINE_TAGS = new Set(PHRASING_TAGS.filter((tag) => HTML_POLICY.allowedTags.includes(tag)))
+/** HTML's void elements among `INLINE_TAGS`, each a span on its own. */
+const VOID_TAGS = new Set(
+  ['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr'].filter((tag) =>
+    INLINE_TAGS.has(tag),
+  ),
+)
 /** Inline nodes whose `<` markdown-it escapes as text, so they never hide HTML from a span. */
 const TEXT_SPANS: Record<string, true> = { InlineCode: true, Escape: true }
 
-/** An inline HTML span in the document: from the `<` of its opening tag to the `>` of its closing one. */
-interface InlineSpan {
+/** An inline HTML span in the document: a void tag, or from the `<` of an opening tag to the `>` of its closing tag. */
+interface InlineSpan extends SpanRendering {
   from: number
   to: number
+}
+
+/** How a span renders (`spanRendering`). */
+interface SpanRendering {
   /**
    * Whether the span renders with linkify on. It is off where markdown-it reads the span inside a link (the text
    * of a Markdown link, or between an `<a …>` and its `</a>`), where it turns no URL into a link of its own.
    */
   linkify: boolean
+  /** How many line breaks the rendered span holds: its `<br>` tags and hard breaks. */
+  lineBreaks: number
 }
 
 /** A tag pair or void tag of lezer's tree: from its `<` to its last `>`; `close` is where its last tag starts. */
@@ -364,7 +416,8 @@ interface OpenTags {
  *
  * - Tags pair only with tags of the same inline parent: the block itself, or emphasis, strong emphasis,
  *   strikethrough or link text in it. A pair split across parents stays source.
- * - An allow-listed void tag (`br`, `img`, `wbr`) is a span on its own.
+ * - Only allow-listed phrasing tags (`INLINE_TAGS`) pair; a block-level tag such as `<div>` counts as a tag off the
+ *   allow-list. An allow-listed void tag (`br`, `img`, `input`, `wbr`) is a span on its own.
  * - An allow-listed closing tag pairs with the innermost unmatched opening tag of its name, as HTML nests them.
  *   An opening tag with no closing tag, and a closing tag with no opening tag, stay source.
  * - A pair stays source when it holds HTML that lezer's tree and markdown-it may read differently: any node
@@ -378,17 +431,17 @@ interface OpenTags {
  * - A pair stays source when an image in it holds a `<` outside a code span or escape, as in its label: an
  *   image's alt text drops HTML, so it would not show. Tags in an image never pair.
  * - A span inside a later one is dropped for it.
- * - A pair renders only when markdown-it agrees with it (`spanLinkify`), checked for the outermost pairs only, so
- *   a pair inside one that stays source stays source too. markdown-it reads the block's inline source once with
- *   the note's link reference and footnote definitions (`readBlock`); there it must read both tags of the pair as
- *   HTML, read every piece of HTML in the pair at a tag of lezer's tree and none in an image label, read no
- *   footnote reference in the pair (also in an image label), and read the pair's tokens as it reads the pair's
- *   source alone, with linkify
- *   on or else off. So a pair stays source inside a footnote reference label (markdown-it reads no HTML there),
- *   when it holds a reference link (it needs the note's definitions) or any footnote reference (a `[^label]`
- *   reference or an inline `^[…]` footnote, which markdown-it numbers across the note), and when markdown-it
- *   reads HTML in it where lezer's tree has no tag, such as a lowercase declaration (`<!doctype …>`), also in an
- *   image label.
+ * - A pair renders only when markdown-it agrees with it (`spanRendering`), checked only for pairs that no pushed
+ *   pair holds, so a pair inside one that markdown-it disagrees with stays source too; a pair inside one that stays
+ *   source for other reasons is checked on its own and can render. markdown-it reads the block's inline source
+ *   once with the note's link reference and footnote definitions (`readBlock`); there it must read both tags of
+ *   the pair as HTML, read every piece of HTML in the pair at a tag of lezer's tree and none in an image label,
+ *   read no footnote reference in the pair (also in an image label), and read the pair's tokens as it reads the
+ *   pair's source alone, with linkify on or else off. So a pair stays source inside a footnote reference label
+ *   (markdown-it reads no HTML there), when it holds a reference link (it needs the note's definitions) or any
+ *   footnote reference (a `[^label]` reference or an inline `^[…]` footnote, which markdown-it numbers across the
+ *   note), and when markdown-it reads HTML in it where lezer's tree has no tag, such as a lowercase declaration
+ *   (`<!doctype …>`), also in an image label.
  * - A span that agrees only with linkify off renders with linkify off: markdown-it reads it inside a link (the
  *   text of a Markdown link, or between an `<a …>` and its `</a>`), where it turns no URL into a link of its own.
  *
@@ -434,7 +487,7 @@ function blockInlineSpans(state: EditorState, block: SyntaxNode): InlineSpan[] {
       }
       tags.add(node.from)
       const open = scopes.at(-1) as OpenTags
-      const tag = /^<(\/?)([a-z][a-z0-9-]*)/i.exec(doc.sliceString(node.from, Math.min(node.to, node.from + 40)))
+      const tag = /^<(\/?)([a-z][\w-]*)/i.exec(doc.sliceString(node.from, Math.min(node.to, node.from + 40)))
       const name = tag?.[2]?.toLowerCase()
       if (!tag || !name || !INLINE_TAGS.has(name)) {
         poison = node.from
@@ -474,8 +527,8 @@ function blockInlineSpans(state: EditorState, block: SyntaxNode): InlineSpan[] {
   const reading = readBlock(state, source.text)
   const spans: InlineSpan[] = []
   for (const pair of pairs) {
-    const linkify = spanLinkify(reading, source, pair, tags)
-    if (linkify !== undefined) spans.push({ from: pair.from, to: pair.to, linkify })
+    const rendering = spanRendering(reading, source, pair, tags)
+    if (rendering) spans.push({ from: pair.from, to: pair.to, ...rendering })
   }
   return spans
 }
@@ -507,8 +560,8 @@ interface BlockReading {
   tokens: Token[]
   /** The index in `tokens` of each `html_inline` token, by where it starts in the source. */
   html: Map<number, number>
-  /** `spanLinkify`'s result for each pair, by the pair's offsets in the source. */
-  spans: Map<string, boolean | undefined>
+  /** `spanRendering`'s result for each pair, by the pair's offsets in the source. */
+  spans: Map<string, SpanRendering | undefined>
 }
 
 /** The definitions of each document as markdown-it reads them, with a key that is equal for equal definitions. */
@@ -559,21 +612,26 @@ function readBlock(state: EditorState, source: string): BlockReading {
 }
 
 /**
- * Whether `pair` renders with linkify on (`true`) or off (`false`), or `undefined` when it stays source. In the
- * block's `reading`, both its tags must be `html_inline` tokens at their places, every `html_inline` token between
- * them must start at one of lezer's `tags`, no image between them may hold an `html_inline` token (tags in an
- * image never pair), no `footnote_ref` token may lie between them, also in an image label (a reference or an
+ * How `pair` renders: with linkify on or off, and with how many line breaks; `undefined` when it stays source. In
+ * the block's `reading`, both its tags must be `html_inline` tokens at their places, every `html_inline` token
+ * between them must start at one of lezer's `tags`, no image between them may hold an `html_inline` token (tags in
+ * an image never pair), no `footnote_ref` token may lie between them, also in an image label (a reference or an
  * inline `^[…]` footnote, which markdown-it numbers across the note), and the tokens from its first tag to its
  * last must be those markdown-it reads from the pair's source alone, as the widget renders it: with linkify on,
  * or else with linkify off.
  */
-function spanLinkify(reading: BlockReading, source: InlineSource, pair: TagPair, tags: Set<number>) {
+function spanRendering(
+  reading: BlockReading,
+  source: InlineSource,
+  pair: TagPair,
+  tags: Set<number>,
+): SpanRendering | undefined {
   const from = pair.from - source.from
   const close = pair.close - source.from
   const to = pair.to - source.from
   const key = `${from}:${close}:${to}`
   if (reading.spans.has(key)) return reading.spans.get(key)
-  let result: boolean | undefined
+  let result: SpanRendering | undefined
   const first = reading.html.get(from)
   const last = reading.html.get(close) ?? -1
   const end = reading.tokens[last]
@@ -587,7 +645,13 @@ function spanLinkify(reading: BlockReading, source: InlineSource, pair: TagPair,
     )
     if (!kept) {
       const text = source.text.slice(from, to)
-      result = [true, false].find((linkify) => sameTokens(inside, readInline(text, { linkify })))
+      const linkify = [true, false].find((on) => sameTokens(inside, readInline(text, { linkify: on })))
+      if (linkify !== undefined) {
+        const lineBreaks = inside.filter(
+          (token) => token.type === 'hardbreak' || (token.type === 'html_inline' && /^<br[\s/>]/i.test(token.content)),
+        ).length
+        result = { linkify, lineBreaks }
+      }
     }
   }
   reading.spans.set(key, result)

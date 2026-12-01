@@ -677,11 +677,57 @@ describe('inline HTML widgets', () => {
     expect(inline('H<sub>2</sub>O\n\n‸')).toEqual([{ inline: true, block: false, text: '<sub>2</sub>' }])
     expect(inline('a<br>b\n\n‸')).toEqual([{ inline: true, block: false, text: '<br>' }])
     expect(inline('# A <kbd>K</kbd>\n\n‸')).toEqual([{ inline: true, block: false, text: '<kbd>K</kbd>' }])
+    expect(inline('A <kbd>K</kbd>\n===\n\n‸')).toEqual([{ inline: true, block: false, text: '<kbd>K</kbd>' }])
+    expect(inline('A <kbd>K</kbd>\n---\n\n‸')).toEqual([{ inline: true, block: false, text: '<kbd>K</kbd>' }])
+    expect(inline('Intro text\n  Press <kbd>Ctrl</kbd> now\n\n‸')).toEqual([
+      { inline: true, block: false, text: '<kbd>Ctrl</kbd>' },
+    ])
+    expect(inline('Text <span>![a](b.png)</span> more\n\n‸')).toEqual([
+      { inline: true, block: false, text: '<span>![a](b.png)</span>' },
+    ])
+  })
+
+  it('renders every allow-listed phrasing void tag as a span on its own', () => {
+    expect(inline('a <input type="checkbox" checked> b\n\n‸')).toEqual([
+      { inline: true, block: false, text: '<input type="checkbox" checked>' },
+    ])
+    expect(inline('a<wbr>b\n\n‸')).toEqual([{ inline: true, block: false, text: '<wbr>' }])
+  })
+
+  it('keeps block-level tags in a paragraph as source: only phrasing tags pair inline', () => {
+    for (const doc of [
+      'See <div>a</div> here',
+      'See <details><summary>s</summary>b</details> here',
+      'Text <table><tr><td>x</td></tr></table> more',
+      'x <hr> y',
+      'See <span><p>a</p></span> here',
+    ]) {
+      expect(inline(`${doc}\n\n‸`), doc).toEqual([])
+    }
+  })
+
+  it('reports each line break a rendered span introduces', () => {
+    const breaks = (doc: string) =>
+      decorationList(buildPreviewWidgets(markdownState(`${doc}\n\n‸`))).map(
+        (range) => (range.value.spec.widget as InlineHtmlWidget).lineBreaks,
+      )
+    expect(breaks('a<br>b')).toEqual([1])
+    expect(breaks('H<sub>2</sub>O')).toEqual([0])
+    expect(breaks('x <span>a<br>b<br/>c  \nd `<br>`</span> y')).toEqual([3])
   })
 
   it('keeps the outermost span when allow-listed tags nest', () => {
     expect(inline('x <b>a <i>b</i> c</b> y\n\n‸')).toEqual([
       { inline: true, block: false, text: '<b>a <i>b</i> c</b>' },
+    ])
+    // An outer pair that stays source for a comment in it leaves the pair inside to render on its own.
+    expect(inline('x <b>a <i>b</i> <!--c--></b> y\n\n‸')).toEqual([{ inline: true, block: false, text: '<i>b</i>' }])
+  })
+
+  it('keeps mis-nested tags as source and still renders a valid span after them', () => {
+    expect(inline('x <b>a <i>b</b> c</i> y\n\n‸')).toEqual([])
+    expect(inline('x <b>a <i>b</b> <kbd>K</kbd> c</i> y\n\n‸')).toEqual([
+      { inline: true, block: false, text: '<kbd>K</kbd>' },
     ])
   })
 
@@ -703,6 +749,7 @@ describe('inline HTML widgets', () => {
       { inline: true, block: false, text: '<span>a <span>b</span> c</span>' },
     ])
     expect(inline('<b>x <b>y</b>\n\n‸')).toEqual([{ inline: true, block: false, text: '<b>y</b>' }])
+    expect(inline('x <b>a <b>b</b> y\n\n‸')).toEqual([{ inline: true, block: false, text: '<b>b</b>' }])
   })
 
   it('keeps a pair as source when it holds a comment, a tag off the allow-list or an unmatched tag', () => {
@@ -726,6 +773,9 @@ describe('inline HTML widgets', () => {
       '<span><ab:x<!--c--></span>',
       // lezer reads a declaration only in upper case, markdown-it in either case.
       '<span>a <!doctype x> b</span>',
+      '<span>a<?x?>b</span>',
+      // lezer's tag name holds `_`; markdown-it reads `<b_x>` as text.
+      '<b_x>y</b>',
     ]) {
       expect(inline(`Text ${doc} more\n\n‸`), doc).toEqual([])
     }
@@ -832,6 +882,13 @@ describe('inline HTML widgets', () => {
       expect(inline(`${doc.slice(0, pos)}‸${doc.slice(pos)}`), `cursor at ${pos}`).toEqual([])
     }
     expect(inline('Pr«ess <kb»d>Ctrl</kbd> now')).toEqual([])
+    expect(inline('Pr«ess <kbd>Ctrl</kbd> n»ow')).toEqual([])
+  })
+
+  it('renders a span while the cursor is in its paragraph but outside it', () => {
+    expect(inline('Pre‸ss <kbd>Ctrl</kbd> now')).toEqual([{ inline: true, block: false, text: '<kbd>Ctrl</kbd>' }])
+    expect(inline('Press <kbd>Ctrl</kbd> n‸ow')).toEqual([{ inline: true, block: false, text: '<kbd>Ctrl</kbd>' }])
+    expect(inline('<kbd>A‸</kbd> and <kbd>B</kbd>')).toEqual([{ inline: true, block: false, text: '<kbd>B</kbd>' }])
   })
 
   it('keeps disallowed, unmatched and comment HTML as source', () => {
@@ -939,6 +996,8 @@ describe('revealed inline HTML spans', () => {
   it('hides no marker and builds no widget inside a span the cursor touches', () => {
     expect(hidden('‸<kbd>**Ctrl**</kbd> now')).toEqual([])
     expect(hidden('<kbd>**Ctrl**</kbd>‸ now')).toEqual([])
+    // Only the span the cursor touches is revealed: markers outside it, in the other span too, stay hidden.
+    expect(hidden('<kbd>**A‸**</kbd> *x* <kbd>**B**</kbd>')).toEqual(['*', '*', '**', '**'])
     expect(widgets('‸<span>$x$ ![a](b.png)</span> now')).toEqual([])
   })
 

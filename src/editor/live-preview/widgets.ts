@@ -267,21 +267,27 @@ export class DetailsWidget extends WidgetType {
 }
 
 /**
- * An inline HTML span (an allow-listed tag pair or void tag in a top-level paragraph or heading) rendered with
- * `renderMarkdownFragment` as inline content. It carries `cm-lp-rendered`, so a plain click on a link in it does
+ * An inline HTML span (an allow-listed phrasing tag pair or void tag in a top-level paragraph or heading) rendered
+ * with `renderMarkdownFragment` as inline content. It carries `cm-lp-rendered`, so a plain click on a link in it does
  * not navigate; the editor sees its events, so a click places the cursor at the span, which shows its source.
  */
 export class InlineHtmlWidget extends WidgetType {
   /**
    * `linkify`: whether the span renders with linkify on; off where markdown-it reads the span inside a link in the
-   * note (`inlineHtmlSpans`), where it turns no URL into a link of its own.
+   * note (`inlineHtmlSpans`), where it turns no URL into a link of its own. `breaks`: how many line breaks the
+   * rendered span holds (its `<br>` tags and hard breaks), which CodeMirror's height map needs for a line not drawn
+   * yet (`lineBreaks`).
    */
   constructor(
     readonly source: string,
     readonly resolveAssetUrl: (relPath: string) => string,
     readonly linkify: boolean,
+    readonly breaks: number,
   ) {
     super()
+  }
+  override get lineBreaks(): number {
+    return this.breaks
   }
   eq(other: InlineHtmlWidget): boolean {
     return (

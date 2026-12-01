@@ -187,12 +187,10 @@ const baseTheme = EditorView.baseTheme({
   '.cm-lp-table table': { borderCollapse: 'collapse', minWidth: '50%' },
   '.cm-lp-table th, .cm-lp-table td': { border: '1px solid var(--lp-border)', padding: '4px 10px' },
   '.cm-lp-table th': { backgroundColor: 'var(--lp-code-bg)', fontWeight: '600' },
-  '.cm-lp-table code': { fontFamily: MONO, fontSize: '0.88em' },
-  // Every widget that renders note HTML (`cm-lp-rendered`) colours its links.
+  // Every widget that renders note HTML (`cm-lp-rendered`) colours its links and styles code, keys and highlights.
   '.cm-lp-rendered a': { color: 'var(--lp-link)' },
-  // A softer highlight than the browser's bright yellow, in the text colour, so it reads in both themes.
-  '.cm-lp-rendered mark': { backgroundColor: 'var(--lp-mark-bg)', color: 'inherit', borderRadius: '2px' },
-  '.cm-lp-inline-html kbd': {
+  '.cm-lp-rendered code': { fontFamily: MONO, fontSize: '0.88em' },
+  '.cm-lp-rendered kbd': {
     fontFamily: MONO,
     fontSize: '0.85em',
     padding: '0 0.35em',
@@ -201,13 +199,15 @@ const baseTheme = EditorView.baseTheme({
     borderRadius: '4px',
     backgroundColor: 'var(--lp-code-bg)',
   },
-  '.cm-lp-inline-html code': { fontFamily: MONO, fontSize: '0.88em' },
+  // A softer highlight than the browser's bright yellow, in the text colour, so it reads in both themes.
+  '.cm-lp-rendered mark': { backgroundColor: 'var(--lp-mark-bg)', color: 'inherit', borderRadius: '2px' },
   // The rendered HTML holds markdown-it's line breaks between and inside blocks, which `.cm-content`'s
   // preserved white-space would show; a `<pre>` keeps its own.
+  '.cm-lp-inline-html': { whiteSpace: 'normal' },
+  '.cm-lp-inline-html img, .cm-lp-details img': { maxWidth: '100%' },
   '.cm-lp-details': { padding: '0.25em 0', whiteSpace: 'normal' },
   '.cm-lp-details summary': { cursor: 'pointer' },
-  '.cm-lp-details code, .cm-lp-details pre': { fontFamily: MONO, fontSize: '0.88em' },
-  '.cm-lp-details img': { maxWidth: '100%' },
+  '.cm-lp-details pre': { fontFamily: MONO, fontSize: '0.88em' },
   '.cm-lp-details table': { borderCollapse: 'collapse' },
   '.cm-lp-details th, .cm-lp-details td': { border: '1px solid var(--lp-border)', padding: '4px 10px' },
   '.cm-lp-details th': { backgroundColor: 'var(--lp-code-bg)', fontWeight: '600' },

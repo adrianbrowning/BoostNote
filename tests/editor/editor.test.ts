@@ -1,4 +1,7 @@
 // @vitest-environment happy-dom
+// @vitest-environment-options {"settings":{"enableJavaScriptEvaluation":true,"suppressInsecureJavaScriptEnvironmentWarning":true}}
+// happy-dom runs inline event handlers only with JavaScript evaluation on, so a click on a rendered element with an
+// `onclick` that survived sanitising would run it.
 import { CompletionContext } from '@codemirror/autocomplete'
 import { undo } from '@codemirror/commands'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -744,12 +747,31 @@ describe('inline HTML widget', () => {
   })
 
   it('drops event handler attributes from a rendered span', () => {
-    const { parent } = mount('Click <span onclick="globalThis.pwned=1">x</span> here')
-    const span = parent.querySelector<HTMLElement>('.cm-lp-inline-html span')
-    expect(span?.textContent).toBe('x')
-    expect(span?.hasAttribute('onclick')).toBe(false)
-    span?.click()
-    expect((globalThis as { pwned?: unknown }).pwned).toBeUndefined()
+    const scope = globalThis as { pwned?: unknown }
+    try {
+      const { parent } = mount('Click <span onclick="globalThis.pwned=1">x</span> here')
+      const span = parent.querySelector<HTMLElement>('.cm-lp-inline-html span')
+      expect(span?.textContent).toBe('x')
+      expect(span?.hasAttribute('onclick')).toBe(false)
+      span?.click()
+      expect(scope.pwned).toBeUndefined()
+    } finally {
+      delete scope.pwned
+    }
+  })
+
+  it('prefixes ids inside the widget with user-content-', () => {
+    const { parent } = mount('See <a id="boostnote">x</a> here')
+    expect(parent.querySelector('.cm-lp-inline-html a')?.id).toBe('user-content-boostnote')
+  })
+
+  it('renders the span again when an edit elsewhere turns its linkify off', () => {
+    const { editor, parent } = mount('See [<b>https://x.dev/a</b>]')
+    const links = () => [...parent.querySelectorAll('.cm-lp-inline-html a[href]')].map((a) => a.getAttribute('href'))
+    expect(links()).toEqual(['https://x.dev/a'])
+    const end = editor.view.state.doc.length
+    editor.view.dispatch({ changes: { from: end, insert: '\n\n[<b>https://x.dev/a</b>]: https://q' } })
+    expect(links()).toEqual([])
   })
 
   /** The bold text and link targets of the first inline HTML widget of `doc` in a mounted editor. */
