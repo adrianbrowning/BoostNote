@@ -219,7 +219,7 @@ export class HtmlBlockWidget extends WidgetType {
     return (
       other.source === this.source &&
       other.resolveAssetUrl === this.resolveAssetUrl &&
-      other.note.referencesKey === this.note.referencesKey
+      other.note.referencesVersion === this.note.referencesVersion
     )
   }
   toDOM(view: EditorView): HTMLElement {

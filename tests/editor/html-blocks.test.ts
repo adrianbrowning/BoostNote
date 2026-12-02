@@ -248,6 +248,26 @@ describe('HTML block widgets', () => {
     expect(ratio).toBeLessThan(8)
   })
 
+  it('compares thousands of widgets after a change to the last of thousands of definitions in linear time', () => {
+    const htmlWidgets = (state: EditorState) =>
+      decorationList(buildPreviewWidgets(state)).map((range) => range.value.spec.widget as HtmlBlockWidget)
+    const results: Record<number, boolean[]> = {}
+    const ratio = growthRatio(
+      (size) => {
+        const defs = Array.from({ length: size }, (_, i) => `[k${i}]: https://example.com/${'x'.repeat(40)}/${i}`)
+        const doc = `${`${DIV}\n\n`.repeat(size)}${defs.join('\n')}`
+        // Equal-length keys that differ only at the end, so comparing them reads every character.
+        return { size, before: htmlWidgets(parsed(`${doc}a\n`)), after: htmlWidgets(parsed(`${doc}b\n`)) }
+      },
+      ({ size, before, after }) => {
+        results[size] = [...new Set(after.map((widget, i) => widget.eq(before[i] as HtmlBlockWidget)))]
+      },
+      2000,
+    )
+    expect(results).toEqual({ 2000: [false], 8000: [false] })
+    expect(ratio).toBeLessThan(8)
+  })
+
   /** A construct whose rendered HTML reads a comment that the stand-in reads inside an attribute value. */
   const hiding = (text: string) => `<div>\n<b title="x\n\n${text}\n\nhttps://e.com <!-- c -->\n\n[l](u)\n\n</b></div>`
 

@@ -185,7 +185,7 @@ export const htmlConstructs: (state: EditorState) => readonly HtmlConstruct[] = 
       note ??= noteDefinitions(state)
       const source = state.sliceDoc(construct.from, construct.to)
       let drops =
-        checks.get(source) ?? (lastChecks.key === note.referencesKey ? lastChecks.checks.get(source) : undefined)
+        checks.get(source) ?? (lastChecks.key === note.referencesVersion ? lastChecks.checks.get(source) : undefined)
       if (drops === undefined) {
         freshChecks++
         drops = dropsText(fragmentHtml(source, { definitions: note.definitions }))
@@ -195,7 +195,7 @@ export const htmlConstructs: (state: EditorState) => readonly HtmlConstruct[] = 
     }
     outermost.push({ from: construct.from, to: construct.to })
   }
-  lastChecks = { key: note?.referencesKey, checks }
+  lastChecks = { key: note?.referencesVersion, checks }
   return outermost
 })
 
@@ -205,7 +205,7 @@ export const htmlConstructs: (state: EditorState) => readonly HtmlConstruct[] = 
  * footnotes from its own source), so a pass takes it from here when the pass before checked the same source with equal
  * references, and an edit outside every construct renders none of them again. A pass keeps only its own checks.
  */
-let lastChecks: { key: string | undefined; checks: Map<string, boolean> } = { key: undefined, checks: new Map() }
+let lastChecks: { key: number | undefined; checks: Map<string, boolean> } = { key: undefined, checks: new Map() }
 
 /** How many constructs the last `htmlConstructs` pass rendered for its check: those it could not take from the pass before. */
 let freshChecks = 0
