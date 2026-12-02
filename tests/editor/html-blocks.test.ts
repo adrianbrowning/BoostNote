@@ -18,13 +18,16 @@ const IMG = '<img src="images/a.png" alt="a">'
 const texts = (doc: string) => widgets(doc).map((item) => item.text)
 
 describe('HTML block widgets', () => {
-  it.each([DIV, P, TABLE, IMG, '<hr>'])('renders %j as one block widget over its full lines', (block) => {
-    const found = widgets(`Intro\n\n${block}\n\nafter‸`)
-    expect(found).toHaveLength(1)
-    expect(found[0]).toMatchObject({ block: true, text: block })
-    expect(found[0]?.widget).toBeInstanceOf(HtmlBlockWidget)
-    expect(found[0]?.widget).toMatchObject({ source: block })
-  })
+  it.each([DIV, P, TABLE, IMG, '<hr>', '<img src="images/a.png" alt="a" />', '<br/>'])(
+    'renders %j as one block widget over its full lines',
+    (block) => {
+      const found = widgets(`Intro\n\n${block}\n\nafter‸`)
+      expect(found).toHaveLength(1)
+      expect(found[0]).toMatchObject({ block: true, text: block })
+      expect(found[0]?.widget).toBeInstanceOf(HtmlBlockWidget)
+      expect(found[0]?.widget).toMatchObject({ source: block })
+    },
+  )
 
   it.each([
     '<script>x</script>',

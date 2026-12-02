@@ -96,8 +96,10 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  * The top-level HTML constructs in document order: from an HTML block whose text starts with the start tag of an
  * allow-listed element (`OPENER_TAGS`: `<div align="center">`, `<p>`, `<table>`, `<details open>`) to the block
  * holding its matching end tag, nesting counted, or, for a void element with no end tag (a block `<img>`, on one line
- * or several), to the block holding its start tag's `>`. The rules, all that the scan follows; a note outside them
- * may show as source where the browser would render a widget, which is safe:
+ * or several), to the block holding its start tag's `>`. A top-level paragraph whose first line is one start tag
+ * ending in `/>` (`<img src="a.png" />`) counts as an HTML block, as markdown-it reads it (`SELF_CLOSING_LINE`). The
+ * rules, all that the scan follows; a note outside them may show as source where the browser would render a widget,
+ * which is safe:
  *
  * - **Elements.** Each element name that starts an HTML block is scanned on its own: only tags of that name open,
  *   close and bound its constructs by the rules below, while the **Inner tags** check reads tags of every name. Of
@@ -526,6 +528,13 @@ interface StandIn {
 }
 
 /**
+ * A line that is one complete start tag ending in `/>`, then only whitespace: an HTML block in markdown-it (CommonMark
+ * type 7, whose start tag may end in `/>`), but a paragraph in lezer, whose type-7 rule has no `/` before the `>`.
+ */
+const SELF_CLOSING_LINE =
+  /^<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][A-Za-z0-9:._-]*(?:\s*=\s*(?:[^"'=<>`\s]+|'[^']*'|"[^"]*"))?)*\s*\/>\s*$/
+
+/**
  * The text that stands in for the HTML markdown-it renders for the document (see `htmlConstructs`), with its
  * top-level blocks, one line break apart, and its scopes in document order. One walk of the syntax tree, with
  * no recursion, so a deeply nested quote or list cannot overflow the call stack.
@@ -564,13 +573,19 @@ function standInHtml(state: EditorState): StandIn {
         at = node.to
         return false
       }
+      /** A paragraph that markdown-it reads as an HTML block (`SELF_CLOSING_LINE`), written as an HTML block is. */
+      let htmlParagraph = false
       if (level === 0) {
         if (html !== '') html += '\n'
         at = node.from
-        const htmlBlock = node.name === 'HTMLBlock'
+        htmlParagraph =
+          node.name === 'Paragraph' &&
+          source.charAt(node.from) === '<' &&
+          SELF_CLOSING_LINE.test(source.slice(node.from, doc.lineAt(node.from).to))
+        const htmlBlock = htmlParagraph || node.name === 'HTMLBlock'
         blocks.push({ start: html.length, htmlBlock, from: doc.lineAt(node.from).from, to: doc.lineAt(node.to).to })
       }
-      if (HTML_NODES[node.name]) {
+      if (htmlParagraph || HTML_NODES[node.name]) {
         html += source.slice(node.from, node.to)
         at = node.to
         return false
