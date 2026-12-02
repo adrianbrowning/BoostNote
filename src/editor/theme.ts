@@ -208,7 +208,8 @@ const baseTheme = EditorView.baseTheme({
   '.cm-lp-html-block': { padding: '0.25em 0', whiteSpace: 'normal' },
   '.cm-lp-html-block summary': { cursor: 'pointer' },
   '.cm-lp-html-block pre': { fontFamily: MONO, fontSize: '0.88em' },
-  '.cm-lp-html-block table': { borderCollapse: 'collapse' },
+  // Cells break only between words, as in '.cm-lp-table': lineWrapping's `overflow-wrap: anywhere` would cut them.
+  '.cm-lp-html-block table': { borderCollapse: 'collapse', overflowWrap: 'normal', wordBreak: 'normal' },
   '.cm-lp-html-block th, .cm-lp-html-block td': { border: '1px solid var(--lp-border)', padding: '4px 10px' },
   '.cm-lp-html-block th': { backgroundColor: 'var(--lp-code-bg)', fontWeight: '600' },
   '.cm-lp-html-block blockquote': {
