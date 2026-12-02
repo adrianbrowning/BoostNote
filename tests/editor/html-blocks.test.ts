@@ -285,15 +285,15 @@ describe('HTML block widgets', () => {
     expect(ratio).toBeLessThan(8)
   })
 
-  it('compares thousands of widgets after a change to the last of thousands of definitions in linear time', () => {
+  it('compares thousands of widgets using the last of thousands of definitions after a change to it in linear time', () => {
     const htmlWidgets = (state: EditorState) =>
       decorationList(buildPreviewWidgets(state)).map((range) => range.value.spec.widget as HtmlBlockWidget)
     const results: Record<number, boolean[]> = {}
     const ratio = growthRatio(
       (size) => {
         const defs = Array.from({ length: size }, (_, i) => `[k${i}]: https://example.com/${'x'.repeat(40)}/${i}`)
-        const doc = `${'<div>\n\n[x]\n\n</div>\n\n'.repeat(size)}${defs.join('\n')}`
-        // Equal-length keys that differ only at the end, so comparing them reads every character.
+        const doc = `${`<div>\n\n[k${size - 1}]\n\n</div>\n\n`.repeat(size)}${defs.join('\n')}`
+        // A change at the end of the definition the widgets use, so comparing a whole-note key would read every one.
         return { size, before: htmlWidgets(parsed(`${doc}a\n`)), after: htmlWidgets(parsed(`${doc}b\n`)) }
       },
       ({ size, before, after }) => {
@@ -383,6 +383,19 @@ describe('HTML block widgets', () => {
     const edited = state.update({ changes: { from, to: from + '[l]: u\n\n'.length } }).state
     expect(widgetTexts(edited).filter((text) => text.startsWith('<'))).toEqual([])
     expect(freshConstructChecks()).toBe(1)
+  })
+
+  it('reuses the check of a construct with a [ when an edit changes a link reference it does not use', () => {
+    // A source no other test checks, so none comes from an earlier pass.
+    const construct = '<div>\n\n- [ ] subset [label][r]\n\n</div>'
+    const doc = `${construct}\n\n[r]: https://example.com\n[other]: https://other.dev\n\nafter`
+    const state = parsed(doc)
+    expect(widgetTexts(state).filter((text) => text.startsWith('<'))).toEqual([construct])
+    expect(freshConstructChecks()).toBe(1)
+    const at = doc.indexOf('other.dev')
+    const edited = state.update({ changes: { from: at, insert: 'x' } }).state
+    expect(widgetTexts(edited).filter((text) => text.startsWith('<'))).toEqual([construct])
+    expect(freshConstructChecks()).toBe(0)
   })
 })
 
@@ -486,6 +499,36 @@ describe('HTML block widget in a mounted editor', () => {
     editor.view.dispatch({ changes: { from: at, insert: 'x' } })
     expect(mounted.parent.querySelector('.cm-lp-html-block details')).toBe(details)
     expect(details.open).toBe(true)
+  })
+
+  it.each(['- [ ] pack', 'see [a](b.md)', 'note[^1]\n\n[^1]: n', '[label][r]'])(
+    'keeps an opened details widget holding %j when a reference definition it does not use is added or edited',
+    (body) => {
+      const doc = `<details>\n<summary>More</summary>\n\n${body}\n\n</details>\n\n[r]: https://example.com`
+      const mounted = mountEditor(doc)
+      editor = mounted.editor
+      const details = mounted.parent.querySelector('.cm-lp-html-block details') as HTMLDetailsElement
+      details.open = true
+      editor.view.dispatch({ changes: { from: editor.view.state.doc.length, insert: '\n[docs]: https://x' } })
+      expect(mounted.parent.querySelector('.cm-lp-html-block details')).toBe(details)
+      const at = editor.view.state.doc.toString().indexOf('https://x')
+      editor.view.dispatch({ changes: { from: at + 'https://x'.length, insert: 'y' } })
+      expect(mounted.parent.querySelector('.cm-lp-html-block details')).toBe(details)
+      expect(details.open).toBe(true)
+    },
+  )
+
+  it('renders an opened details widget again with the new link when a definition it uses changes', () => {
+    const doc = '<details>\n<summary>More</summary>\n\n- [ ] [label][R  ]\n\n</details>\n\n[r]: https://example.com'
+    const mounted = mountEditor(doc)
+    editor = mounted.editor
+    const details = mounted.parent.querySelector('.cm-lp-html-block details') as HTMLDetailsElement
+    details.open = true
+    const at = doc.indexOf('example')
+    editor.view.dispatch({ changes: { from: at, insert: 'x' } })
+    const rendered = mounted.parent.querySelector('.cm-lp-html-block details')
+    expect(rendered).not.toBe(details)
+    expect(rendered?.querySelector('a')?.getAttribute('href')).toBe('https://xexample.com')
   })
 
   it('renders a footnote reference whose definition is outside the widget as literal text', () => {

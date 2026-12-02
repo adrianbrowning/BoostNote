@@ -193,6 +193,9 @@ export function readDefinitions(note: string): NoteDefinitions {
   return { references: env.references ?? {}, footnotes }
 }
 
+/** A link label as markdown-it normalizes it to look up a reference definition (`NoteDefinitions.references`). */
+export const normalizeReference: (label: string) => string = linkified.utils.normalizeReference
+
 /**
  * markdown-it's inline tokens for `source` (the inline text of a paragraph or heading, or a part of it), read with
  * the note's `definitions` (unset, none) and linkify on or off (`linkify`, as `renderMarkdownFragment` takes it).

@@ -4,7 +4,7 @@ import type { SyntaxNode, SyntaxNodeRef } from '@lezer/common'
 import type { Token } from 'markdown-it'
 
 import { HTML_POLICY } from '../../shared/html-policy.ts'
-import { type NoteDefinitions, readDefinitions, readInline } from '../render/fragment.ts'
+import { type NoteDefinitions, normalizeReference, readDefinitions, readInline } from '../render/fragment.ts'
 import { perState, perTree } from './memo.ts'
 import { selectionTouches } from './selection.ts'
 
@@ -360,60 +360,88 @@ interface BlockReading {
   spans: Map<string, SpanRendering | undefined>
 }
 
-/**
- * A note's definitions (`readDefinitions`) with a key that is equal for equal definitions, and a version of the link
- * reference definitions, whatever the footnotes (an HTML block widget renders with the references alone): two
- * documents share a version only when their references are equal, and comparing versions takes constant time.
- */
+/** A note's definitions (`readDefinitions`), or the part of them a source can use, with a key equal for equal ones. */
 export interface KeyedDefinitions {
   definitions: NoteDefinitions
   key: string
-  referencesVersion: number
 }
 
 /**
- * The definitions an HTML block widget gets when its source holds no `[`: markdown-it reads a reference link or image
- * only from a `[`, so the note's definitions cannot change what it renders. Shared, with a version `noteDefinitions`
- * never hands out, so such a widget stays equal (`HtmlBlockWidget.eq`) across every edit of the definitions and no
- * whole-note read runs for it.
+ * The definitions an HTML block widget gets when its source can look up none of the note's link reference
+ * definitions (`usedDefinitions`), such as a source with no `[`. Shared, so no whole-note read runs for a source with
+ * no `[`, and such a widget stays equal (`HtmlBlockWidget.eq`) across every edit of the definitions.
  */
-export const NO_DEFINITIONS: KeyedDefinitions = {
-  definitions: { references: {}, footnotes: {} },
-  key: '',
-  referencesVersion: 0,
-}
+export const NO_DEFINITIONS: KeyedDefinitions = { definitions: { references: {}, footnotes: {} }, key: '' }
 
 /** The definitions of each document as markdown-it reads them. */
 const definitionsByDoc = new WeakMap<Text, KeyedDefinitions>()
 
-/** The definitions `noteDefinitions` read last, with the references key its version stands for. */
-let lastDefinitions: { note: KeyedDefinitions; referencesKey: string } | undefined
-
-/** The last references version handed out. */
-let referencesVersions = 0
+/** The definitions `noteDefinitions` read last. */
+let lastDefinitions: KeyedDefinitions | undefined
 
 /**
  * The link reference and footnote definitions of the document (`readDefinitions`), read once per document and shared
- * by the inline HTML spans and the HTML block widgets. A document whose references equal those of the document read
- * last keeps its version and a key equal to the last one is that same string; any other gets a new version. So
- * `HtmlBlockWidget.eq`, run once per widget on each change, compares references in constant time, also when a change
- * edits a definition.
+ * by the inline HTML spans and the HTML block widgets. A key equal to the one read last is that same string, so the
+ * inline spans of a block compare it in constant time across an edit that leaves the definitions as they were.
  */
 export function noteDefinitions(state: EditorState): KeyedDefinitions {
   let note = definitionsByDoc.get(state.doc)
   if (!note) {
     const definitions = readDefinitions(state.doc.toString())
-    const referencesKey = JSON.stringify(definitions.references)
-    const sameReferences = referencesKey === lastDefinitions?.referencesKey
-    const referencesVersion =
-      sameReferences && lastDefinitions ? lastDefinitions.note.referencesVersion : ++referencesVersions
-    let key = `[${referencesKey},${JSON.stringify(Object.keys(definitions.footnotes))}]`
-    if (key === lastDefinitions?.note.key) key = lastDefinitions.note.key
-    note = { definitions, key, referencesVersion }
-    lastDefinitions = { note, referencesKey }
+    let key = `[${JSON.stringify(definitions.references)},${JSON.stringify(Object.keys(definitions.footnotes))}]`
+    if (key === lastDefinitions?.key) key = lastDefinitions.key
+    note = { definitions, key }
+    lastDefinitions = note
     definitionsByDoc.set(state.doc, note)
   }
   return note
+}
+
+/** `usedDefinitions`' results for each note's definitions, by source. */
+const usedByNote = new WeakMap<KeyedDefinitions, Map<string, KeyedDefinitions>>()
+
+/**
+ * The link reference definitions of the note (`noteDefinitions`) that `source`, an HTML construct, can look up, keyed
+ * by their labels and destinations, so an HTML block widget and its check (`htmlConstructs`) render again only when a
+ * definition the source can use changes. markdown-it looks a reference up by a label written between brackets,
+ * normalized (`normalizeReference`), and a definition's label holds no unescaped bracket; so the candidates are the
+ * texts between each unescaped `[` and the next unescaped `]` with no unescaped `[` between them, a superset of the
+ * labels markdown-it looks up (one in a code span, a footnote label `^1`, a task box ` `). A source with no `[`, or
+ * whose candidates match no definition, gets `NO_DEFINITIONS` with no whole-note read for the first. One pass over
+ * `source`; kept per note and source, so the widgets and the check of one pass share it.
+ */
+export function usedDefinitions(state: EditorState, source: string): KeyedDefinitions {
+  if (!source.includes('[')) return NO_DEFINITIONS
+  const note = noteDefinitions(state)
+  let used = usedByNote.get(note)
+  if (!used) {
+    used = new Map()
+    usedByNote.set(note, used)
+  }
+  let result = used.get(source)
+  if (!result) {
+    const all = note.definitions.references
+    const references: NoteDefinitions['references'] = {}
+    let found = false
+    let open = -1
+    for (let at = 0; at < source.length; at++) {
+      const char = source.charAt(at)
+      if (char === '\\') at++
+      else if (char === '[') open = at
+      else if (char === ']' && open !== -1) {
+        const label = normalizeReference(source.slice(open + 1, at))
+        open = -1
+        const definition = Object.hasOwn(all, label) ? all[label] : undefined
+        if (definition) {
+          references[label] = definition
+          found = true
+        }
+      }
+    }
+    result = found ? { definitions: { references, footnotes: {} }, key: JSON.stringify(references) } : NO_DEFINITIONS
+    used.set(source, result)
+  }
+  return result
 }
 
 /**

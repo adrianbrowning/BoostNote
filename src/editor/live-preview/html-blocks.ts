@@ -6,7 +6,7 @@ import { decodeHTMLAttribute } from 'entities'
 import { HTML_POLICY } from '../../shared/html-policy.ts'
 import { type FragmentHtml, fragmentHtml } from '../render/fragment.ts'
 import { keepsInput } from '../render/sanitize.ts'
-import { type KeyedDefinitions, noteDefinitions, VOID_ELEMENTS } from './inline-html.ts'
+import { usedDefinitions, VOID_ELEMENTS } from './inline-html.ts'
 import { perState, perTree } from './memo.ts'
 import { selectionTouches } from './selection.ts'
 
@@ -143,8 +143,8 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  * - **Rendered HTML.** The stand-in cannot tell every quote markdown-it writes (a linkified URL, a footnote
  *   reference, an aligned table cell; none for inline math), so an attribute value left open across blocks may end
  *   elsewhere in the widget's HTML. So a construct that would render by the rules above, other than a `<details>`
- *   one, is also rendered as its widget renders it (`fragmentHtml`, with the note's link reference definitions, read
- *   only for a source holding a `[`, as no other can hold a reference link or image), and
+ *   one, is also rendered as its widget renders it (`fragmentHtml`, with the note's link reference definitions its
+ *   source can look up, `usedDefinitions`, the same ones its widget gets), and
  *   stays source when that HTML, read as the browser reads it, holds markup that the browser drops with its text, a
  *   tag off the allow-list, an `input` the sanitizer drops (one whose `type` is not `checkbox`), or a note tag left
  *   unmatched by the rules of the inner tags above (`dropsText`). A matched construct whose HTML holds none of these
@@ -157,10 +157,9 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  * each open element once; one pass over the tags read in each scan then tells in constant time whether a construct
  * holds only matched tags (`matchedTagRanges`), once binary searches find its first and last tags. The constructs
  * whose rendered HTML is checked do not overlap, so the renders and their scans together read each part of the note
- * at most once; each render reads the note's link reference definitions through a layer over them, not a copy
- * (`fragmentHtml`), so the definitions add no time per render. A construct source checked by the pass before under
- * the same references version (`KeyedDefinitions.referencesVersion`, kept while the references equal those of the
- * document `noteDefinitions` read last) is not rendered again (`lastChecks`). The result depends only on the document
+ * at most once; each render reads the used link reference definitions through a layer over them, not a copy
+ * (`fragmentHtml`). A construct source checked by the pass before with the same used definitions
+ * (`usedDefinitions`) is not rendered again (`lastChecks`). The result depends only on the document
  * and its syntax tree, so it is kept per tree (`perTree`): a selection-only transaction, or a second caller for the
  * same state, gets it without a new scan.
  */
@@ -179,44 +178,45 @@ export const htmlConstructs: (state: EditorState) => readonly HtmlConstruct[] = 
    * overlapping it is left out, so each part of the note is rendered for a check at most once.
    */
   let claimed = -1
-  /** Whether the rendered HTML of each construct source this pass checked drops note text. */
-  const checks = new Map<string, boolean>()
+  /** The check of each construct source this pass checked: whether its rendered HTML drops note text, and its key. */
+  const checks = new Map<string, Check>()
   freshChecks = 0
-  let note: KeyedDefinitions | undefined
   for (const block of blocks) {
     const construct = found.get(block.from)
     if (!construct?.renders || construct.from < claimed) continue
     claimed = construct.to
     if (construct.checked) {
       const source = state.sliceDoc(construct.from, construct.to)
-      // A source with no `[` holds no reference link or image: the definitions cannot change its check.
-      const references = source.includes('[')
-      if (references) note ??= noteDefinitions(state)
-      let drops =
-        checks.get(source) ??
-        (!references || lastChecks.key === note?.referencesVersion ? lastChecks.checks.get(source) : undefined)
-      if (drops === undefined) {
+      // The same definitions as its widget's: the check renders the HTML the widget would.
+      const used = usedDefinitions(state, source)
+      let check = checks.get(source) ?? lastChecks.get(source)
+      if (check?.key !== used.key) {
         freshChecks++
-        drops = dropsText(fragmentHtml(source, { definitions: references ? note?.definitions : undefined }))
+        check = { key: used.key, drops: dropsText(fragmentHtml(source, { definitions: used.definitions })) }
       }
-      checks.set(source, drops)
-      if (drops) continue
+      checks.set(source, check)
+      if (check.drops) continue
     }
     outermost.push({ from: construct.from, to: construct.to })
   }
-  lastChecks = { key: note?.referencesVersion, checks }
+  lastChecks = checks
   return outermost
 })
 
+/** A construct's check: whether its rendered HTML drops note text, and the key of the definitions it rendered with. */
+interface Check {
+  drops: boolean
+  key: string
+}
+
 /**
- * The checks of the last `htmlConstructs` pass by construct source (`dropsText` of its rendered HTML), with the
- * references version (`KeyedDefinitions.referencesVersion`) of the link reference definitions they rendered with. A
- * check depends on those two alone (the widget renders its footnotes from its own source), so a pass takes it from
- * here when the pass before checked the same source under the same references version, or checked a source with no
- * `[` (which renders alike under any definitions), and an edit outside every construct renders none of them again. A
- * pass keeps only its own checks.
+ * The checks of the last `htmlConstructs` pass by construct source (`dropsText` of its rendered HTML), with the key of
+ * the link reference definitions the source can use (`usedDefinitions`) that they rendered with. A check depends on
+ * those two alone (the widget renders its footnotes from its own source), so a pass takes it from here when the pass
+ * before checked the same source with the same used definitions, and an edit outside every construct, or to a
+ * definition no construct uses, renders none of them again. A pass keeps only its own checks.
  */
-let lastChecks: { key: number | undefined; checks: Map<string, boolean> } = { key: undefined, checks: new Map() }
+let lastChecks = new Map<string, Check>()
 
 /** How many constructs the last `htmlConstructs` pass rendered for its check: those it could not take from the pass before. */
 let freshChecks = 0
