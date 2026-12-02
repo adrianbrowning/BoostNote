@@ -388,8 +388,9 @@ describe('HTML block widgets', () => {
 
   it('renders no construct again for its check after an edit outside every construct', () => {
     // Sources no other test checks, so none comes from an earlier pass.
-    const div = '<div>\n\ncached\n\n</div>'
-    const p = '<p>cached</p>'
+    // Each holds an input, whose type only the rendered check reads, so each is rendered for its check.
+    const div = '<div>\n\ncached <input type="checkbox">\n\n</div>'
+    const p = '<p>cached <input type="checkbox"></p>'
     const state = parsed(`${div}\n\n${p}\n\n${hiding('cached')}\n\nafter`)
     expect(widgetTexts(state).filter((text) => text.startsWith('<'))).toEqual([div, p])
     expect(freshConstructChecks()).toBe(3)
@@ -398,9 +399,23 @@ describe('HTML block widgets', () => {
     expect(freshConstructChecks()).toBe(0)
   })
 
+  it('renders no construct with markdown-it for its check while typing inside one with no tag across blocks', () => {
+    // A source no other test checks, so none comes from an earlier pass.
+    const doc = '<div align="center">\n\n**typing** here <kbd>K</kbd>\n\n- [ ] task\n\n</div>\n\nafter'
+    let state = parsed(doc)
+    expect(htmlConstructs(state)).toHaveLength(1)
+    expect(freshConstructChecks()).toBe(0)
+    for (const char of 'abc') {
+      const at = state.doc.toString().indexOf(' here')
+      state = state.update({ changes: { from: at, insert: char } }).state
+      expect(htmlConstructs(state)).toHaveLength(1)
+      expect(freshConstructChecks()).toBe(0)
+    }
+  })
+
   it('reuses the check of a construct with no [ when an edit changes the note’s link references', () => {
     // A source no other test checks, so none comes from an earlier pass.
-    const construct = '<div>\n\nno references here\n\n</div>'
+    const construct = '<div>\n\nno references here <input type="checkbox">\n\n</div>'
     const doc = `${construct}\n\n[l]: https://example.com\n\nafter`
     const state = parsed(doc)
     expect(widgetTexts(state).filter((text) => text.startsWith('<'))).toEqual([construct])
@@ -424,7 +439,7 @@ describe('HTML block widgets', () => {
 
   it('reuses the check of a construct with a [ when an edit changes a link reference it does not use', () => {
     // A source no other test checks, so none comes from an earlier pass.
-    const construct = '<div>\n\n- [ ] subset [label][r]\n\n</div>'
+    const construct = '<div>\n\n- [ ] subset [label][r] <input type="checkbox">\n\n</div>'
     const doc = `${construct}\n\n[r]: https://example.com\n[other]: https://other.dev\n\nafter`
     const state = parsed(doc)
     expect(widgetTexts(state).filter((text) => text.startsWith('<'))).toEqual([construct])

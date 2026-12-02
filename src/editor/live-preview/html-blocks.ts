@@ -143,14 +143,16 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  *   constructs inside it render by these rules, as inside an unclosed one. `<details>` follows the same rules.
  * - **Rendered HTML.** The stand-in cannot tell every quote markdown-it writes (a linkified URL, a footnote
  *   reference, an aligned table cell; none for inline math), so an attribute value left open across blocks may end
- *   elsewhere in the widget's HTML. So a construct that would render by the rules above is also rendered as its
- *   widget renders it (`fragmentHtml`, with the note's link reference definitions its
- *   source can look up, `usedDefinitions`, the same ones its widget gets), and
+ *   elsewhere in the widget's HTML. So a construct that would render by the rules above and holds a tag that starts
+ *   in one block and ends in a later one, or an `input` start tag (`unsure`), is also rendered as its widget renders
+ *   it (`fragmentHtml`, with the note's link reference definitions its source can look up, `usedDefinitions`, the
+ *   same ones its widget gets), and
  *   stays source when that HTML, read as the browser reads it, holds markup that the browser drops with its text, a
  *   tag off the allow-list, an `input` the sanitizer drops (one whose `type` is not `checkbox`), or a note tag left
  *   unmatched by the rules of the inner tags above (`dropsText`). A matched construct whose HTML holds none of these
  *   renders, such as `<p>\n<b title="x` … `## Head` … `</b></p>`. The constructs inside one kept source this way stay
- *   source with it.
+ *   source with it. A construct with no such tag is not rendered for its check, so typing inside it renders nothing
+ *   with markdown-it until its widget shows.
  *
  * Every pass takes time linear in the note length, plus binary searches (O(n log n) at worst): one iterative walk of
  * the syntax tree builds the stand-in HTML (`standInHtml`), one regular-expression pass finds where the text of a tag
@@ -193,16 +195,18 @@ export const htmlConstructs: (state: EditorState) => readonly HtmlConstruct[] = 
     const construct = found.get(block.from)
     if (!construct?.renders || construct.from < claimed) continue
     claimed = construct.to
-    const source = state.sliceDoc(construct.from, construct.to)
-    // The same definitions as its widget's: the check renders the HTML the widget would.
-    const used = usedDefinitions(state, source)
-    let check = checks.get(source) ?? lastChecks.get(source)
-    if (check?.key !== used.key) {
-      freshChecks++
-      check = { key: used.key, drops: dropsText(fragmentHtml(source, { definitions: used.definitions })) }
+    if (construct.unsure) {
+      const source = state.sliceDoc(construct.from, construct.to)
+      // The same definitions as its widget's: the check renders the HTML the widget would.
+      const used = usedDefinitions(state, source)
+      let check = checks.get(source) ?? lastChecks.get(source)
+      if (check?.key !== used.key) {
+        freshChecks++
+        check = { key: used.key, drops: dropsText(fragmentHtml(source, { definitions: used.definitions })) }
+      }
+      checks.set(source, check)
+      if (check.drops) continue
     }
-    checks.set(source, check)
-    if (check.drops) continue
     outermost.push({ from: construct.from, to: construct.to })
   }
   lastChecks = checks
@@ -318,6 +322,8 @@ function elementConstructs(
   name: string,
   tagStarts: readonly number[],
 ): FoundConstruct[] {
+  /** Where each tag that makes a construct `unsure` (see `FoundConstruct`) starts, ascending. */
+  const unsure: number[] = []
   const isVoid = VOID_ELEMENTS.has(name)
   /** Every tag the scan reads in document order, the stand-in block tags left out. */
   const tags: ReadTag[] = []
@@ -406,6 +412,9 @@ function elementConstructs(
     (start, end, tagName, closing) => {
       while ((wrappers[nextWrapper] ?? Number.POSITIVE_INFINITY) < start) nextWrapper++
       if (wrappers[nextWrapper] !== start) tags.push({ start, name: tagName, closing })
+      const nextBlock = blocks[firstIndex(blocks, start + 1, (block) => block.start)]
+      const acrossBlocks = (nextBlock?.start ?? end) < end
+      if (acrossBlocks || (tagName === 'input' && !closing)) unsure.push(start)
       if (tagName !== name) return
       reach(start)
       enterScopes(start)
@@ -459,14 +468,21 @@ function elementConstructs(
     const after = blocks[firstIndex(blocks, end, (block) => block.to) + 1]?.start ?? html.length
     const firstTag = firstIndex(tags, start, (tag) => tag.start)
     const endTag = firstIndex(tags, after, (tag) => tag.start)
-    constructs.push({ from, to: end, renders: matched(firstTag, endTag) })
+    const unsureTag = unsure[firstIndex(unsure, start, (at) => at)] ?? Number.POSITIVE_INFINITY
+    constructs.push({ from, to: end, renders: matched(firstTag, endTag), unsure: unsureTag < after })
   }
   return constructs
 }
 
-/** A construct of one element (`elementConstructs`); `renders` is false when its tags keep it source. */
+/**
+ * A construct of one element (`elementConstructs`); `renders` is false when its tags keep it source, and `unsure` is
+ * true when the stand-in alone cannot tell that its widget keeps its text: it holds a tag that starts in one block and
+ * ends in a later one, where markdown-it may write a quote that ends an attribute value elsewhere, or an `input` start
+ * tag, whose `type` the sanitizer checks.
+ */
 interface FoundConstruct extends HtmlConstruct {
   renders: boolean
+  unsure: boolean
 }
 
 /**
