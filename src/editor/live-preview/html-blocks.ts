@@ -139,7 +139,7 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  *   another that renders. A void element (`VOID_ELEMENTS`, such as `<img>` or `<hr>`) has no end tag: a construct
  *   it opens ends at the block holding its start tag's `>`.
  * - **Inner tags.** A construct of any element but `details` stays source when it holds an HTML comment
- *   (`<!-- -->`, which stays source in the editor), a tag off the allow-list (`<script>`, `<style>`, `<blink>`) or
+ *   (`<!-- -->`), a tag off the allow-list (`<script>`, `<style>`, `<blink>`) or
  *   an unmatched one: a start tag of a non-void element with no end tag of its name in nesting order, an end tag
  *   with no start tag, or an end tag of a void element. Every comment and tag the scan reads in it counts (the
  *   stand-in `<block>` tags do not), in any block and scope; a processing instruction, declaration or CDATA section
