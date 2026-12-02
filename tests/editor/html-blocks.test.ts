@@ -650,6 +650,9 @@ describe('HTML block widget in a mounted editor', () => {
     'see [docs](\n./docs.md)',
     'see [docs](./docs.md\n"T")',
     '- see [docs](\n  ./docs.md)',
+    'see [docs](\n<./docs.md>)',
+    'see [docs](\n./docs.md) a | b',
+    'a | b [docs](\n./docs.md)',
   ])('keeps an opened details widget holding %j when a definition labelled as its link text changes', (body) => {
     const doc = `<details>\n<summary>More</summary>\n\n${body}\n\n</details>\n\n[r]: https://r.dev\n[docs]: https://example.com`
     const mounted = mountEditor(doc)

@@ -5,6 +5,7 @@ import type { Token } from 'markdown-it'
 
 import { HTML_POLICY } from '../../shared/html-policy.ts'
 import {
+  inlineTexts,
   type NoteDefinitions,
   normalizeReference,
   readDefinitions,
@@ -423,18 +424,14 @@ const usedByNote = new WeakMap<KeyedDefinitions, Map<string, KeyedDefinitions>>(
  * The link reference definitions of the note (`noteDefinitions`) that `source`, an HTML construct, can look up, keyed
  * by their labels and destinations, so an HTML block widget and its check (`htmlConstructs`) render again only when a
  * definition the source can use changes. markdown-it looks a reference up by a label written between brackets,
- * normalized (`normalizeReference`), and a definition's label holds no unescaped bracket; so the candidates come from
- * the texts between each unescaped `[` and the next unescaped `]` with no unescaped `[` between them, as markdown-it's
- * link rule reads them (`lookedUpLabels`): none for the text of an inline link (`[docs](./docs.md)`, also when its
- * `(…)` runs over lines of the paragraph), the second label of a full reference link (`[text][label]`, and the text
- * too when that label runs past where the inline text may end), and the text itself otherwise (a shortcut or
- * collapsed reference, an inline link whose `(…)` markdown-it does not read). An inline link read ends, as far as
- * the source alone tells, at the last line that surely continues the paragraph (`paragraphEnd`), or, on a line
- * holding a `|` (a table row), at the line end or the next `|`.
- * That is a superset of the labels markdown-it looks up (one in a
- * code span, a footnote label `^1`, a task box ` `). A source with no `[`, or whose candidates match no definition,
- * gets `NO_DEFINITIONS` with no whole-note read for the first. One pass over `source`; kept per note and source, so
- * the widgets and the check of one pass share it.
+ * normalized (`normalizeReference`), in the inline text of a paragraph, heading or table cell, and a definition's label
+ * holds no unescaped bracket; so the candidates (`sourceLabels`) come from the texts between each unescaped `[` and the
+ * next unescaped `]` with no unescaped `[` between them, in each inline text markdown-it's block rules read in the
+ * source alone (`inlineTexts`, as its widget renders it), as markdown-it's link rule reads them (`lookedUpLabels`). That
+ * is a superset of the labels markdown-it looks up (one in a code span, a footnote label `^1`, a task box ` `). A
+ * source with no `[`, or whose candidates match no definition, gets `NO_DEFINITIONS` with no whole-note read for the
+ * first. Kept per note and source, so the widgets and the check of one pass share it; a source's candidates are kept
+ * from the note read before too, so an edit elsewhere in the note reads no unchanged source again.
  */
 export function usedDefinitions(state: EditorState, source: string): KeyedDefinitions {
   if (!source.includes('[')) return NO_DEFINITIONS
@@ -446,39 +443,21 @@ export function usedDefinitions(state: EditorState, source: string): KeyedDefini
   }
   let result = used.get(source)
   if (!result) {
+    if (labelsNote !== note) {
+      labelsBefore = labelsBySource
+      labelsBySource = new Map()
+      labelsNote = note
+    }
+    const labels = labelsBySource.get(source) ?? labelsBefore.get(source) ?? sourceLabels(source)
+    labelsBySource.set(source, labels)
     const all = note.definitions.references
     const references: NoteDefinitions['references'] = {}
     let found = false
-    let open = -1
-    /** The end of the line at or after the scan position, and whether that line holds a `|` (`row`). */
-    let lineEnd = -1
-    let row = false
-    /** The next `|` at or after the scan position's line start, or after the scan position on a row. */
-    let pipe = -1
-    /** Where an inline link read from the scan position's paragraph ends (`paragraphEnd`). */
-    let inlineEnd = -1
-    for (let at = 0; at < source.length; at++) {
-      const char = source.charAt(at)
-      if (char === '\\') at++
-      else if (char === '[') open = at
-      else if (char === ']' && open !== -1) {
-        if (lineEnd < at) {
-          const lineStart = source.lastIndexOf('\n', at) + 1
-          lineEnd = indexOrEnd(source, '\n', at)
-          if (pipe < lineStart) pipe = indexOrEnd(source, '|', lineStart)
-          row = pipe < lineEnd
-          if (!row && inlineEnd < at) inlineEnd = paragraphEnd(source, lineEnd)
-        }
-        if (row && pipe < at) pipe = indexOrEnd(source, '|', at)
-        const written = lookedUpLabels(source, open, at, row ? Math.min(lineEnd, pipe) : inlineEnd)
-        open = -1
-        for (const label of written.map(normalizeReference)) {
-          const definition = Object.hasOwn(all, label) ? all[label] : undefined
-          if (definition) {
-            references[label] = definition
-            found = true
-          }
-        }
+    for (const label of labels) {
+      const definition = Object.hasOwn(all, label) ? all[label] : undefined
+      if (definition) {
+        references[label] = definition
+        found = true
       }
     }
     result = found ? { definitions: { references, footnotes: {} }, key: JSON.stringify(references) } : NO_DEFINITIONS
@@ -487,59 +466,56 @@ export function usedDefinitions(state: EditorState, source: string): KeyedDefini
   return result
 }
 
-/** The offset of the first `needle` in `text` at or after `from`, or the text's length. */
-function indexOrEnd(text: string, needle: string, from: number): number {
-  const index = text.indexOf(needle, from)
-  return index === -1 ? text.length : index
-}
+/** The note whose definitions `usedDefinitions` read last. */
+let labelsNote: KeyedDefinitions | undefined
+/** The candidate labels (`sourceLabels`) of each source `usedDefinitions` read for `labelsNote`, and for the note before. */
+let labelsBySource = new Map<string, string[]>()
+let labelsBefore = new Map<string, string[]>()
 
 /**
- * A line that surely continues a paragraph in markdown-it: it starts, after spaces, with a letter or a character no
- * block that may interrupt a paragraph starts with (unlike `#`, `>`, a list marker, a fence, `<`, `$` or `[^`), and
- * holds no `|`, which may start a table.
+ * The labels, normalized (`normalizeReference`), that markdown-it's link rule may look up in `source` read alone: for
+ * each inline text of it (`inlineTexts`), those of each unescaped `[` and the next unescaped `]` with no unescaped `[`
+ * between them (`lookedUpLabels`). One markdown-it block read of `source`, then one pass over each inline text.
  */
-const CONTINUATION_LINE = /^[ \t]*[\p{L}./"'()][^|]*$/u
-
-/**
- * The end of the last line of `source`'s paragraph whose line ends at `lineEnd`, as far as the source alone tells:
- * the end of the last line of the run of `CONTINUATION_LINE`s after it, or `lineEnd` itself. It is never past
- * markdown-it's end of the paragraph's inline text, which a blank line or an interrupting block ends.
- */
-function paragraphEnd(source: string, lineEnd: number): number {
-  let end = lineEnd
-  while (end < source.length) {
-    const next = indexOrEnd(source, '\n', end + 1)
-    if (!CONTINUATION_LINE.test(source.slice(end + 1, next))) break
-    end = next
+function sourceLabels(source: string): string[] {
+  const labels: string[] = []
+  for (const text of inlineTexts(source)) {
+    let open = -1
+    for (let at = 0; at < text.length; at++) {
+      const char = text.charAt(at)
+      if (char === '\\') at++
+      else if (char === '[') open = at
+      else if (char === ']' && open !== -1) {
+        for (const label of lookedUpLabels(text, open, at)) labels.push(normalizeReference(label))
+        open = -1
+      }
+    }
   }
-  return end
+  return labels
 }
 
 /**
  * The labels, as written, that markdown-it's link rule may look up for the link text from `open` to `close` (its `[`
- * and `]`) of `source`, reading no further than `max` with certainty. None when the `(` after it starts an inline link
- * (`readsInlineLink`); the second label when `[label]` (not empty, with no unescaped `[`) follows it and ends before
- * `max`, as in `[text][label]`, and also the text when that label ends after `max`, where markdown-it's inline text may
- * end first (a blank line, a table cell's `|`); otherwise the text, as for `[label]`, `[label][]` or an inline link
- * whose `(…)` it does not read. A `max` before markdown-it's end of the inline text only counts more labels.
+ * and `]`) of `text`, an inline text as markdown-it's inline rules read it (`inlineTexts`). None when the `(` after it
+ * starts an inline link (`readsInlineLink`, also over lines of a paragraph); the second label when `[label]` (not
+ * empty, with no unescaped `[`) follows it, as in `[text][label]`; otherwise the text, as for `[label]`, `[label][]`
+ * or an inline link whose `(…)` it does not read.
  */
-function lookedUpLabels(source: string, open: number, close: number, max: number): string[] {
-  const next = source.charAt(close + 1)
-  if (next === '(' && readsInlineLink(source, close + 1, max)) return []
-  const text = source.slice(open + 1, close)
+function lookedUpLabels(text: string, open: number, close: number): string[] {
+  const next = text.charAt(close + 1)
+  if (next === '(' && readsInlineLink(text, close + 1, text.length)) return []
   if (next === '[') {
-    for (let at = close + 2; at < source.length; at++) {
-      const char = source.charAt(at)
+    for (let at = close + 2; at < text.length; at++) {
+      const char = text.charAt(at)
       if (char === '\\') at++
       else if (char === '[') break
       else if (char === ']') {
         if (at === close + 2) break
-        const label = source.slice(close + 2, at)
-        return at < max ? [label] : [text, label]
+        return [text.slice(close + 2, at)]
       }
     }
   }
-  return [text]
+  return [text.slice(open + 1, close)]
 }
 
 /**

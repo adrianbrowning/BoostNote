@@ -193,6 +193,17 @@ export function readDefinitions(note: string): NoteDefinitions {
   return { references: env.references ?? {}, footnotes }
 }
 
+/**
+ * The text of each inline token markdown-it's block rules read in `source` alone, as `renderMarkdownFragment` reads
+ * it, in order: the inline text of each paragraph, heading and table cell, with container marks stripped. It is what
+ * markdown-it's inline rules read, each ending where its block or cell ends; an HTML block holds none.
+ */
+export function inlineTexts(source: string): string[] {
+  const tokens: Token[] = []
+  linkified.block.parse(source.replaceAll('\0', '\uFFFD'), linkified, {}, tokens)
+  return tokens.filter((token) => token.type === 'inline').map((token) => token.content)
+}
+
 /** A link label as markdown-it normalizes it to look up a reference definition (`NoteDefinitions.references`). */
 export const normalizeReference: (label: string) => string = linkified.utils.normalizeReference
 
