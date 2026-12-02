@@ -131,19 +131,18 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  *   block that ended with all its sections closed. An unclosed construct is left out, and so is one nested in
  *   another that renders. A void element (`VOID_ELEMENTS`, such as `<img>` or `<hr>`) has no end tag: a construct
  *   it opens ends at the block holding its start tag's `>`.
- * - **Inner tags.** A construct of any element but `details` stays source when it holds markup that the browser drops
+ * - **Inner tags.** A construct stays source when it holds markup that the browser drops
  *   with its text: an HTML comment (`<!-- -->`), a bogus comment (a processing instruction `<?…>`, a declaration
  *   `<!…>`, a CDATA section `<![CDATA[…]]>`, `</` before a character other than a letter or `>`), `</>` or a tag that
  *   the text ends inside; a tag off the allow-list (`<script>`, `<style>`, `<blink>`); or an unmatched tag: a start
  *   tag of a non-void element with no end tag of its name in nesting order, an end tag with no start tag, or an end
  *   tag of a void element. Every such piece of markup and tag the scan reads in it counts (the stand-in `<block>`
  *   tags do not), in any block and scope. A construct that stays source shows its own tags as source, and the
- *   constructs inside it render by these rules, as inside an unclosed one. The inner tags and comments of a
- *   `<details>` construct are not checked: it renders by the rules above alone.
+ *   constructs inside it render by these rules, as inside an unclosed one. `<details>` follows the same rules.
  * - **Rendered HTML.** The stand-in cannot tell every quote markdown-it writes (a linkified URL, a footnote
  *   reference, an aligned table cell; none for inline math), so an attribute value left open across blocks may end
- *   elsewhere in the widget's HTML. So a construct that would render by the rules above, other than a `<details>`
- *   one, is also rendered as its widget renders it (`fragmentHtml`, with the note's link reference definitions its
+ *   elsewhere in the widget's HTML. So a construct that would render by the rules above is also rendered as its
+ *   widget renders it (`fragmentHtml`, with the note's link reference definitions its
  *   source can look up, `usedDefinitions`, the same ones its widget gets), and
  *   stays source when that HTML, read as the browser reads it, holds markup that the browser drops with its text, a
  *   tag off the allow-list, an `input` the sanitizer drops (one whose `type` is not `checkbox`), or a note tag left
@@ -185,18 +184,16 @@ export const htmlConstructs: (state: EditorState) => readonly HtmlConstruct[] = 
     const construct = found.get(block.from)
     if (!construct?.renders || construct.from < claimed) continue
     claimed = construct.to
-    if (construct.checked) {
-      const source = state.sliceDoc(construct.from, construct.to)
-      // The same definitions as its widget's: the check renders the HTML the widget would.
-      const used = usedDefinitions(state, source)
-      let check = checks.get(source) ?? lastChecks.get(source)
-      if (check?.key !== used.key) {
-        freshChecks++
-        check = { key: used.key, drops: dropsText(fragmentHtml(source, { definitions: used.definitions })) }
-      }
-      checks.set(source, check)
-      if (check.drops) continue
+    const source = state.sliceDoc(construct.from, construct.to)
+    // The same definitions as its widget's: the check renders the HTML the widget would.
+    const used = usedDefinitions(state, source)
+    let check = checks.get(source) ?? lastChecks.get(source)
+    if (check?.key !== used.key) {
+      freshChecks++
+      check = { key: used.key, drops: dropsText(fragmentHtml(source, { definitions: used.definitions })) }
     }
+    checks.set(source, check)
+    if (check.drops) continue
     outermost.push({ from: construct.from, to: construct.to })
   }
   lastChecks = checks
@@ -287,8 +284,8 @@ function openerNames(html: string, blocks: readonly StandInBlock[]): Set<string>
 
 /**
  * Every construct that `name` opens, nested ones included, in document order, by the rules of `htmlConstructs` for
- * the tags of `name` alone. `restarts` holds where each HTML block starts in `html`. Unless `name` is `details`, a
- * construct holding a tag off the allow-list or an unmatched tag (`matchedTagRanges`) does not render.
+ * the tags of `name` alone. `restarts` holds where each HTML block starts in `html`. A construct holding a tag off
+ * the allow-list or an unmatched tag (`matchedTagRanges`) does not render.
  */
 function elementConstructs(
   { html, blocks, scopes, wrappers }: StandIn,
@@ -296,8 +293,7 @@ function elementConstructs(
   name: string,
 ): FoundConstruct[] {
   const isVoid = VOID_ELEMENTS.has(name)
-  const checked = name !== 'details'
-  /** Every tag the scan reads in document order, the stand-in block tags left out; kept only when `checked`. */
+  /** Every tag the scan reads in document order, the stand-in block tags left out. */
   const tags: ReadTag[] = []
   /** Index in `wrappers` of the first stand-in block tag at or after the scan position. */
   let nextWrapper = 0
@@ -362,10 +358,8 @@ function elementConstructs(
     restarts,
     () => depth === 0,
     (start, end, tagName, closing) => {
-      if (checked) {
-        while ((wrappers[nextWrapper] ?? Number.POSITIVE_INFINITY) < start) nextWrapper++
-        if (wrappers[nextWrapper] !== start) tags.push({ start, name: tagName, closing })
-      }
+      while ((wrappers[nextWrapper] ?? Number.POSITIVE_INFINITY) < start) nextWrapper++
+      if (wrappers[nextWrapper] !== start) tags.push({ start, name: tagName, closing })
       if (tagName !== name) return
       reach(start)
       enterScopes(start)
@@ -404,12 +398,12 @@ function elementConstructs(
       }
     },
     (start) => {
-      if (checked) tags.push({ start, name: '', closing: false })
+      tags.push({ start, name: '', closing: false })
     },
   )
   reach(html.length)
   settle(blocks[current]?.to ?? 0)
-  const matched = checked ? matchedTagRanges(tags) : undefined
+  const matched = matchedTagRanges(tags)
   const constructs: FoundConstruct[] = []
   for (const { from, start, to, fallback } of openers) {
     const end = to ?? fallback
@@ -418,25 +412,21 @@ function elementConstructs(
     const after = blocks[firstIndex(blocks, end, (block) => block.to) + 1]?.start ?? html.length
     const firstTag = firstIndex(tags, start, (tag) => tag.start)
     const endTag = firstIndex(tags, after, (tag) => tag.start)
-    constructs.push({ from, to: end, renders: !matched || matched(firstTag, endTag), checked })
+    constructs.push({ from, to: end, renders: matched(firstTag, endTag) })
   }
   return constructs
 }
 
-/**
- * A construct of one element (`elementConstructs`); `renders` is false when its tags keep it source, and `checked` is
- * true unless the element is `details`, whose inner tags and rendered HTML are not checked.
- */
+/** A construct of one element (`elementConstructs`); `renders` is false when its tags keep it source. */
 interface FoundConstruct extends HtmlConstruct {
   renders: boolean
-  checked: boolean
 }
 
 /**
  * A start or end tag that `scanTags` read: where it starts in the HTML scanned and its name in lower case. Markup that
  * the browser drops with its text (`scanTags`'s `onDropped`: a comment, a bogus comment such as `<?…>`, `</>` or a tag
- * the text ends inside) is read as a tag with an empty name, which is off the allow-list, so a construct of any element
- * but `details` (whose inner tags are not checked) holding one stays source.
+ * the text ends inside) is read as a tag with an empty name, which is off the allow-list, so a construct holding one
+ * stays source.
  */
 interface ReadTag {
   start: number

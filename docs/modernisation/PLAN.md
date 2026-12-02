@@ -138,7 +138,7 @@ returns `{ view, setDoc(doc, { preserveSelection }), setReadOnly, setTheme, focu
   opens an allow-listed element (`<div>`, `<p>`, a raw `<table>`, a block `<img>`, `<details>`, …) to the block
   holding its matching closing tag (nesting counted), or that one block for a void element or a block holding both
   tags. A block whose first tag is off the allow-list (`<script>`, `<style>`, `<iframe>`), an unmatched opening
-  tag, a construct other than `<details>` that holds an HTML comment or other markup the browser drops with its text
+  tag, a construct (`<details>` included) that holds an HTML comment or other markup the browser drops with its text
   (`<?…>`, `<!…>`, `<![CDATA[…]]>`), a tag off the allow-list or an unmatched tag, or whose widget HTML (markdown-it's
   output for it, where an attribute value open across blocks may end elsewhere) holds such markup or tags or an
   `input` the sanitizer drops (any but a checkbox), a block whose first tag is `<col>` (outside a table the browser

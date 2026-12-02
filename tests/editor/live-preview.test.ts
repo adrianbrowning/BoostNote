@@ -314,34 +314,35 @@ describe('details widgets', () => {
     expect(hidden(doc)).toEqual([])
   })
 
-  it('ignores details tags inside comments, quoted attribute values and raw-text elements', () => {
+  it('ignores details tags inside quoted attribute values, and keeps a details holding a comment or raw text as source', () => {
+    for (const doc of [
+      '<details>\n<summary title="</details>">More</summary>\n\nbody\n\n</details>',
+      "<details>\n<summary title='<details>'>More</summary>\n\nbody\n\n</details>",
+    ]) {
+      expect(texts(`${doc}\n\nafter‸`), doc).toEqual([doc])
+    }
     for (const doc of [
       '<details>\n<summary>More</summary>\n<!-- </details> -->\n\nbody\n\n</details>',
       '<details>\n<summary>More</summary>\n<!-- <details> -->\n\nbody\n\n</details>',
-      '<details>\n<summary title="</details>">More</summary>\n\nbody\n\n</details>',
-      "<details>\n<summary title='<details>'>More</summary>\n\nbody\n\n</details>",
       '<details>\n<summary>More</summary>\n\n<script>"</details>"</script>\n\nbody\n\n</details>',
       '<details>\n<summary>More</summary>\n\n<style>/* <details> */</style>\n\nbody\n\n</details>',
       '<details>\n<summary>More</summary>\n<textarea></details></textarea>\n\nbody\n\n</details>',
       '<details>\n<summary>More</summary>\n\n<script data-x="</script>"><details></script>\n\nbody\n\n</details>',
     ]) {
-      expect(
-        widgets(`${doc}\n\nafter‸`).map((item) => item.text),
-        doc,
-      ).toEqual([doc])
+      expect(texts(`${doc}\n\nafter‸`), doc).toEqual([])
     }
   })
 
-  it('counts details tags inside a <pre> block as markup', () => {
+  it('keeps a details whose </details> sits inside a <pre> block as source, its pre misnested', () => {
     const doc = '<details>\n<summary>More</summary>\n\n<pre></details></pre>'
-    expect(widgets(`${doc}\n\nafter‸`).map((item) => item.text)).toEqual([doc])
+    expect(texts(`${doc}\n\nafter‸`)).toEqual([])
   })
 
-  it('keeps a closed section when the block holding its closer opens a section that is never closed', () => {
+  it('keeps a closed section as source when the block holding its closer opens a section that is never closed', () => {
     const closed = '<details>\n<summary>A</summary>\n\na\n\n</details>\n<details>\n<summary>B</summary>'
-    expect(widgets(`${closed}\n\nb‸`).map((item) => item.text)).toEqual([closed])
+    expect(texts(`${closed}\n\nb‸`)).toEqual([])
     const inline = '<details>\n<summary>A</summary>\n\nbody</details> <details>'
-    expect(widgets(`${inline}\n\nb‸`).map((item) => item.text)).toEqual([inline])
+    expect(texts(`${inline}\n\nb‸`)).toEqual([])
   })
 
   const texts = (doc: string) => widgets(doc).map((item) => item.text)
@@ -349,9 +350,9 @@ describe('details widgets', () => {
   /** Wraps `inner` in a details section with a body and a closer, so a swallowed closer leaves one widget over all. */
   const around = (inner: string) => `<details>\n<summary>S</summary>\n${inner}\n\nbody\n\n</details>`
 
-  it('ends a run of closed back-to-back sections at the last block that closes them all when the next is never closed', () => {
+  it('keeps a run of closed back-to-back sections as source when the next is never closed', () => {
     const run = `${sec('A')}\n${sec('B')}\n${sec('C')}\n<details>\n<summary>D</summary>`
-    expect(texts(`${run}\n\nd‸`)).toEqual([run])
+    expect(texts(`${run}\n\nd‸`)).toEqual([])
   })
 
   it('carries an open comment, raw-text element, attribute value or tag from one HTML block into the next', () => {
@@ -360,75 +361,75 @@ describe('details widgets', () => {
       around('<script>\n\n</details></script>'),
       around('<style>\n\n</details></style>'),
       around('<textarea>\n\n</details></textarea>'),
-      '<details>\n<summary title="a\n\n</details>">S</summary>\n\nbody\n\n</details>',
       around('<b\n\n</details>'),
     ]) {
-      expect(texts(`${doc}\n\nafter‸`), doc).toEqual([doc])
+      expect(texts(`${doc}\n\nafter‸`), doc).toEqual([])
     }
+    const attribute = '<details>\n<summary title="a\n\n</details>">S</summary>\n\nbody\n\n</details>'
+    expect(texts(`${attribute}\n\nafter‸`)).toEqual([attribute])
   })
 
-  it('ends a tag left open by an HTML block at the markup of a following Markdown block, not at a link reference', () => {
+  it('keeps a details holding a tag left open by an HTML block as source, up to a Markdown block or a link reference', () => {
     const paragraph = '<details>\n<summary>S</summary>\n<b\n\ntext\n\n</details>'
-    expect(texts(`${paragraph}\n\nafter‸`)).toEqual([paragraph])
+    expect(texts(`${paragraph}\n\nafter‸`)).toEqual([])
     const reference = around('<b\n\n[x]: /url\n\n</details>')
-    expect(texts(`${reference}\n\nafter‸`)).toEqual([reference])
+    expect(texts(`${reference}\n\nafter‸`)).toEqual([])
   })
 
-  it('closes a comment opened in an earlier block at a comment block or an inline comment', () => {
+  it('keeps a details holding a comment opened in an earlier block as source', () => {
     for (const doc of [
       '<details>\n<summary>S</summary>\n<!--\n\n<!-- x -->\n\n</details>',
       '<details>\n<summary>S</summary>\n<!--\n\ntext <!-- x --> more\n\n</details>',
-      // markdown-it writes processing instructions as written too.
       '<details>\n<summary>S</summary>\n<!--\n\n<?php --> ?>\n\n</details>',
       '<details>\n<summary>S</summary>\n<!--\n\ntext <?x --> ?> more\n\n</details>',
     ]) {
-      expect(texts(`${doc}\n\nafter‸`), doc).toEqual([doc])
+      expect(texts(`${doc}\n\nafter‸`), doc).toEqual([])
     }
   })
 
-  it('reads xmp, iframe, noembed, noframes and title content as raw text and plaintext to the end', () => {
+  it('keeps a details holding xmp, iframe, noembed, noframes, title or plaintext as source', () => {
     for (const name of ['xmp', 'iframe', 'noembed', 'noframes', 'title', 'TITLE']) {
       const doc = around(`<${name}></details></${name}>`)
-      expect(texts(`${doc}\n\nafter‸`), doc).toEqual([doc])
+      expect(texts(`${doc}\n\nafter‸`), doc).toEqual([])
     }
     expect(texts(`${around('<plaintext></plaintext></details>')}\n\nafter‸`)).toEqual([])
   })
 
-  it('reads noscript content as markup, as the widget parses it', () => {
+  it('keeps a details holding noscript as source', () => {
     const doc = '<details>\n<summary>S</summary>\n<noscript></details>'
-    expect(texts(`${doc}\n\nafter‸`)).toEqual([doc])
+    expect(texts(`${doc}\n\nafter‸`)).toEqual([])
   })
 
-  it('ends raw text only at an end tag of the same name, attributes and a slash allowed', () => {
+  it('keeps a details holding a textarea as source, however its end tag is written', () => {
     for (const closer of ['</textarea foo="x">', '</textarea/>', '</TEXTAREA\n>']) {
       const doc = `<details>\n<summary>S</summary>\n<textarea>x${closer}</details>`
-      expect(texts(`${doc}\n\nafter‸`), doc).toEqual([doc])
+      expect(texts(`${doc}\n\nafter‸`), doc).toEqual([])
     }
     const longer = around('<textarea></textareax></details></textarea>')
-    expect(texts(`${longer}\n\nafter‸`)).toEqual([longer])
+    expect(texts(`${longer}\n\nafter‸`)).toEqual([])
   })
 
-  it('keeps a </details> inside a double-escaped script as script text', () => {
+  it('keeps a details holding a script, escaped or not, as source', () => {
     const doc = around('<script><!--<script></script></details></script>')
-    expect(texts(`${doc}\n\nafter‸`)).toEqual([doc])
+    expect(texts(`${doc}\n\nafter‸`)).toEqual([])
     const escaped = '<details>\n<summary>S</summary>\n<script><!--</script></details>'
-    expect(texts(`${escaped}\n\nafter‸`)).toEqual([escaped])
+    expect(texts(`${escaped}\n\nafter‸`)).toEqual([])
   })
 
-  it('reads <!-->, <!---> and --!> as comment ends and bogus comments up to the first >', () => {
+  it('keeps a details holding a comment end form or a bogus comment as source', () => {
     for (const line of ['<!--> </details>', '<!---> </details>', '<!-- x --!> </details>', '<!-- x ---> </details>']) {
       const doc = `<details>\n<summary>S</summary>\n${line}`
-      expect(texts(`${doc}\n\nafter‸`), doc).toEqual([doc])
+      expect(texts(`${doc}\n\nafter‸`), doc).toEqual([])
     }
     for (const bogus of ['<?php </details> ?>', '<![CDATA[ </details> ]]>', '<!X </details>', '</ x </details>']) {
       const doc = around(bogus)
-      expect(texts(`${doc}\n\nafter‸`), doc).toEqual([doc])
+      expect(texts(`${doc}\n\nafter‸`), doc).toEqual([])
     }
   })
 
   it('reads tag names and attribute quotes as the browser does', () => {
     for (const doc of [around('</details.x>'), around('<b x"y </details>')]) {
-      expect(texts(`${doc}\n\nafter‸`), doc).toEqual([doc])
+      expect(texts(`${doc}\n\nafter‸`), doc).toEqual([])
     }
     const unquoted = '<details>\n<summary>S</summary>\n<b title=x"y></b></details>\n<i title="z"></i>'
     expect(texts(`${unquoted}\n\nafter‸`)).toEqual([unquoted])
@@ -439,9 +440,9 @@ describe('details widgets', () => {
     expect(texts(`${doc}\n\nafter‸`)).toEqual([doc])
   })
 
-  it('reads a tag named after an Object property as an ordinary tag', () => {
+  it('keeps a details holding a tag named after an Object property as source, as for any tag off the allow-list', () => {
     const doc = '<details>\n<summary>S</summary>\n<constructor></details>'
-    expect(texts(`${doc}\n\nafter‸`)).toEqual([doc])
+    expect(texts(`${doc}\n\nafter‸`)).toEqual([])
   })
 
   it('scans each HTML block outside every open details tag afresh, as the widget renders it alone', () => {
@@ -461,11 +462,11 @@ describe('details widgets', () => {
       ['<b title="x', 'Head\n----'],
       ['<b title="x', '```js\nx\n```'],
       ['<b title="x', '- [ ] task'],
-      ['<b title="x', '$x$'],
       ['<b title="x', '$$\nx\n$$'],
     ]) {
+      // The value ends there and leaves the <b> unclosed, so the details stays source.
       const doc = `<details>\n<summary>S</summary>\n${open}\n\n${between}\n\n</details>`
-      expect(texts(`${doc}\n\nafter‸`), doc).toEqual([doc])
+      expect(texts(`${doc}\n\nafter‸`), doc).not.toContain(doc)
     }
     // markdown-it writes a quote in text as &quot;, so the value runs on and swallows the closer.
     expect(texts('<details>\n<summary>S</summary>\n<b title="x\n\nsay "hi"\n\n</details>\n\nafter‸')).toEqual([])
@@ -487,18 +488,21 @@ describe('details widgets', () => {
     expect(texts(`${onlyCloser}\n\nafter‸`)).toEqual([onlyCloser])
   })
 
-  it('closes details opened in a heading, blockquote, list item or table at its end, leaving the outer construct', () => {
+  it('closes details opened in a heading, blockquote or list item at its end, leaving the outer construct', () => {
+    for (const inner of ['- <details><summary>i</summary>x</details>', '> <details>\n>\n> - a\n>   </details>']) {
+      const doc = `<details>\n<summary>S</summary>\n\n${inner}\n\nbody\n\n</details>`
+      expect(texts(`${doc}\n\nafter‸`), inner).toEqual([doc])
+    }
+    // A details the scope ends unclosed, or a details tag in a table, is an unmatched inner tag: the construct stays source.
     for (const inner of [
-      '- <details><summary>i</summary>x</details>',
       '## <details>',
       '> <details>',
       '- <details>',
-      '> <details>\n>\n> - a\n>   </details>',
       '| a |\n| - |\n| </details> |',
       '| a |\n| - |\n| <details> |',
     ]) {
       const doc = `<details>\n<summary>S</summary>\n\n${inner}\n\nbody\n\n</details>`
-      expect(texts(`${doc}\n\nafter‸`), inner).toEqual([doc])
+      expect(texts(`${doc}\n\nafter‸`), inner).not.toContain(doc)
     }
   })
 

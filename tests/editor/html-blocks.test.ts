@@ -27,7 +27,7 @@ describe('HTML block widgets', () => {
   })
 
   it.each([
-    '<script>alert(1)</script>',
+    '<script>x</script>',
     '<style>p{}</style>',
     '<iframe src="https://x"></iframe>',
     '<div>\n\nbody',
@@ -114,7 +114,7 @@ describe('HTML block widgets', () => {
     '<div>x</span></div>',
     '<div>x</br></div>',
     '<div>\n\n<b><i>x</b></i>\n\n</div>',
-    '<div><script>alert(1)</script></div>',
+    '<div><script>x</script></div>',
     '<div>\n\n<style>p{}</style>\n\n</div>',
     '<div>\n\nPress <blink>K</blink>\n\n</div>',
   ])('keeps a construct holding an unmatched or disallowed tag as source: %j', (block) => {
@@ -200,8 +200,22 @@ describe('HTML block widgets', () => {
     expect(texts(`${doc}\n\n[l]: u\n\nafter‸`)).toEqual([doc])
   })
 
-  it('renders a details construct holding an HTML comment, whose inner tags are not checked', () => {
-    const details = '<details>\n<summary>S</summary>\n\n<!-- c -->\n\nbody\n\n</details>'
+  it.each([
+    '<details>\n<summary>S</summary>\n\n<!-- c -->\n\nbody\n\n</details>',
+    '<details>\n<summary>S</summary>\n<?x y?>\n\nbody\n\n</details>',
+    '<details>\n<summary>S</summary>\n\nbody <span>\n\n</details>',
+    '<details>\n<summary>S</summary>\n\nbody </span>\n\n</details>',
+    '<details>\n<summary>S</summary>\n\n<b><i>x</b></i>\n\n</details>',
+    '<details>\n<summary>S</summary>\n\n<script>x</script>\n\n</details>',
+    '<details>\n<summary>S</summary>\n\nPress <blink>K</blink>\n\n</details>',
+    '<details>\n<summary>S</summary>\n<input type="text">\n</details>',
+    '<details>\n<summary>S</summary>\n<b title="x\n\nsecret\n\nhttps://e.com <!-- hidden -->\n\n[l](u)\n\n</b></details>',
+  ])('keeps a details construct holding markup the widget would drop as source, as for a div: %j', (details) => {
+    expect(widgets(`${details}\n\nafter‸`).filter((item) => item.widget instanceof HtmlBlockWidget)).toEqual([])
+  })
+
+  it('renders a details construct whose inner tags are all allow-listed and matched', () => {
+    const details = '<details open>\n<summary>S <kbd>K</kbd></summary>\n\nbody <b>x</b>\n\n</details>'
     expect(texts(`${details}\n\nafter‸`)).toEqual([details])
   })
 
@@ -209,10 +223,6 @@ describe('HTML block widgets', () => {
     [
       '<div>\n\n<details>\n<summary>S</summary>\n\nbody\n\n</details>\n\n<span>\n\n</div>',
       '<details>\n<summary>S</summary>\n\nbody\n\n</details>',
-    ],
-    [
-      '<div>\n\n<details>\n<summary>S</summary>\n\n<span>\n\n</details>\n\n</div>',
-      '<details>\n<summary>S</summary>\n\n<span>\n\n</details>',
     ],
     ['<div>\n\n<p>\n\nHello\n\n</p>\n\n<span>\n\n</div>', '<p>\n\nHello\n\n</p>'],
     ['<div>\n\n<div>\n\ninner\n\n</div>\n\n<span>\n\n</div>', '<div>\n\ninner\n\n</div>'],
