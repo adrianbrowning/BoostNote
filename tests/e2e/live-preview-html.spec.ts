@@ -174,7 +174,7 @@ test.describe('HTML widget layout', () => {
   test('blocks in a details body are evenly spaced, a little below the summary', async ({ app }) => {
     const { page } = app
     await page.locator('[data-note="layout.md"]').click()
-    const details = page.locator('[data-editor] .cm-lp-html-block details')
+    const details = page.locator('[data-editor]').getByRole('group').filter({ hasText: 'Spacing' })
     await expect(details.getByText('First paragraph.')).toBeVisible()
     const gaps = await details.evaluate((element) => {
       const children = [...element.children]
@@ -194,7 +194,7 @@ test.describe('HTML widget layout', () => {
   test('a raw HTML table wider than the column scrolls inside its widget, not the editor', async ({ app }) => {
     const { page } = app
     await page.locator('[data-note="layout.md"]').click()
-    const table = page.locator('[data-editor] .cm-lp-html-block > table')
+    const table = page.locator('[data-editor]').getByRole('table').filter({ hasText: 'wide' })
     await expect(table).toBeVisible()
     const sizes = await table.evaluate((element) => {
       const widget = element.closest('.cm-lp-html-block') as HTMLElement
