@@ -156,7 +156,8 @@ returns `{ view, setDoc(doc, { preserveSelection }), setReadOnly, setTheme, focu
   relative images through `resolveAssetUrl` and `idPrefix: 'user-content-'`, so a note id cannot clobber a
   `window` global, and with the note's link reference definitions (`noteDefinitions`), so a reference link or image
   whose definition is elsewhere in the note renders as in the export and renders again when that definition
-  changes; a footnote reference renders against the construct alone. The HTML goes through
+  changes; a footnote reference renders against the construct alone, so a change to a footnote definition elsewhere
+  in the note leaves the widget, and an opened `<details>` in it, as it is. The HTML goes through
   `sanitizeHtmlFragment` (`render/sanitize.ts`), an allow-list DOM walker over an inert `<template>` that
   reads the same allow-list as the export's sanitize-html, plain data in `src/shared/html-policy.ts`
   (`HTML_POLICY`); note content is never assigned to `innerHTML` of a connected element. A click on a

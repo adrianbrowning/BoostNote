@@ -147,10 +147,11 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  *   these rules, as inside an unclosed one. The inner tags and comments of a `<details>` construct are not checked:
  *   it renders by the rules above alone.
  *
- * Every pass is linear in the note length: one iterative walk of the syntax tree builds the stand-in HTML
- * (`standInHtml`), and one scan per element name that starts an HTML block (at most the allow-list's length) reads
- * its tags (`elementConstructs`), pushing and popping each open element once, and one pass over the tags read in
- * each scan tells in constant time whether a construct holds only matched tags (`matchedTagRanges`). The result
+ * Every pass takes time linear in the note length, plus a binary search per construct (O(n log n) at worst): one
+ * iterative walk of the syntax tree builds the stand-in HTML (`standInHtml`), and one scan per element name that
+ * starts an HTML block (at most the allow-list's length) reads its tags (`elementConstructs`), pushing and popping
+ * each open element once; one pass over the tags read in each scan then tells in constant time whether a construct
+ * holds only matched tags (`matchedTagRanges`), once binary searches find its first and last tags. The result
  * depends only on the document and its syntax tree, so it is kept per tree (`perTree`): a selection-only
  * transaction, or a second caller for the same state, gets it without a new scan.
  */

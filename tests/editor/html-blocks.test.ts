@@ -222,4 +222,15 @@ describe('HTML block widget in a mounted editor', () => {
     expect(link?.getAttribute('href')).toBe('https://ci.example')
     expect(link?.querySelector('img')?.getAttribute('src')).toBe('asset:images/b.png')
   })
+
+  it('keeps an opened details widget when a footnote definition elsewhere in the note changes', () => {
+    const doc = '<details>\n<summary>More</summary>\n\nBody\n\n</details>\n\nText'
+    const mounted = mountEditor(doc)
+    editor = mounted.editor
+    const details = mounted.parent.querySelector('.cm-lp-html-block details') as HTMLDetailsElement
+    details.open = true
+    editor.view.dispatch({ changes: { from: doc.length, insert: '\n\n[^n]: A note.' } })
+    expect(mounted.parent.querySelector('.cm-lp-html-block details')).toBe(details)
+    expect(details.open).toBe(true)
+  })
 })

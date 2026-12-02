@@ -324,10 +324,14 @@ interface BlockReading {
   spans: Map<string, SpanRendering | undefined>
 }
 
-/** A note's definitions (`readDefinitions`) with a key that is equal for equal definitions. */
+/**
+ * A note's definitions (`readDefinitions`) with a key that is equal for equal definitions, and one that is equal for
+ * equal link reference definitions, whatever the footnotes (an HTML block widget renders with the references alone).
+ */
 export interface KeyedDefinitions {
   definitions: NoteDefinitions
   key: string
+  referencesKey: string
 }
 
 /** The definitions of each document as markdown-it reads them. */
@@ -341,7 +345,12 @@ export function noteDefinitions(state: EditorState): KeyedDefinitions {
   let note = definitionsByDoc.get(state.doc)
   if (!note) {
     const definitions = readDefinitions(state.doc.toString())
-    note = { definitions, key: JSON.stringify([definitions.references, Object.keys(definitions.footnotes)]) }
+    const referencesKey = JSON.stringify(definitions.references)
+    note = {
+      definitions,
+      key: `[${referencesKey},${JSON.stringify(Object.keys(definitions.footnotes))}]`,
+      referencesKey,
+    }
     definitionsByDoc.set(state.doc, note)
   }
   return note
