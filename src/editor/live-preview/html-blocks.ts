@@ -256,7 +256,11 @@ function dropsInput(html: string, start: number, end: number): boolean {
   return !keepsInput(found.type ?? null)
 }
 
-/** The allow-listed names of the start tags that HTML blocks start with, each once. */
+/**
+ * The allow-listed names of the start tags that HTML blocks start with, each once. `col` opens no construct: outside
+ * a table the browser's fragment parser drops every later start tag and character after it, so its widget would hide
+ * the note text that follows.
+ */
 function openerNames(html: string, blocks: readonly StandInBlock[]): Set<string> {
   const names = new Set<string>()
   for (const { start, htmlBlock } of blocks) {
@@ -264,7 +268,7 @@ function openerNames(html: string, blocks: readonly StandInBlock[]): Set<string>
     let nameTo = start + 1
     while (nameTo < html.length && !endsTagName(html.charAt(nameTo))) nameTo++
     const name = html.slice(start + 1, nameTo).toLowerCase()
-    if (OPENER_TAGS.has(name)) names.add(name)
+    if (OPENER_TAGS.has(name) && name !== 'col') names.add(name)
   }
   return names
 }

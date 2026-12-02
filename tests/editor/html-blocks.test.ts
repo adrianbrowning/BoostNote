@@ -37,6 +37,8 @@ describe('HTML block widgets', () => {
     '> <div>\n>\n> x\n>\n> </div>',
     '> <div>x</div>',
     '- <div>x</div>',
+    '<col>\nSome note text',
+    '<col><b>x</b>',
   ])('keeps %j as source', (block) => {
     expect(widgets(`${block}\n\nafter‸`)).toEqual([])
   })
