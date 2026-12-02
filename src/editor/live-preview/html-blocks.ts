@@ -6,7 +6,7 @@ import { decodeHTMLAttribute } from 'entities'
 import { HTML_POLICY } from '../../shared/html-policy.ts'
 import { definitionTarget, type FragmentHtml, fragmentHtml, normalizeReference } from '../render/fragment.ts'
 import { keepsInput } from '../render/sanitize.ts'
-import { noteDefinitions, readsNoHtml, usedDefinitions, VOID_ELEMENTS } from './inline-html.ts'
+import { noteDefinitions, readsNoHtml, SELF_CLOSING_LINE, usedDefinitions, VOID_ELEMENTS } from './inline-html.ts'
 import { perState, perTree } from './memo.ts'
 import { selectionTouches } from './selection.ts'
 
@@ -614,13 +614,6 @@ interface StandIn {
    */
   textMarkup: number[]
 }
-
-/**
- * A line that is one complete start tag ending in `/>`, then only whitespace: an HTML block in markdown-it (CommonMark
- * type 7, whose start tag may end in `/>`), but a paragraph in lezer, whose type-7 rule has no `/` before the `>`.
- */
-const SELF_CLOSING_LINE =
-  /^<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][A-Za-z0-9:._-]*(?:\s*=\s*(?:[^"'=<>`\s]+|'[^']*'|"[^"]*"))?)*\s*\/>\s*$/
 
 /**
  * The text that stands in for the HTML markdown-it renders for the document (see `htmlConstructs`), with its

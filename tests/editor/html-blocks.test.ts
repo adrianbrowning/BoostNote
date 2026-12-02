@@ -164,6 +164,13 @@ describe('HTML block widgets', () => {
     expect(widgets(`${block}\n\nafter‸`)).toEqual([])
   })
 
+  it.each(['<input type="text" />', '<input />', '<input type="radio" />'])(
+    'keeps a self-closing HTML block line that stays source as source, with no widget of any kind: %j',
+    (block) => {
+      expect(buildPreviewWidgets(markdownState(`${block}\n\nafter‸`)).size).toBe(0)
+    },
+  )
+
   it('renders a construct holding a checkbox input, as written or as a task list item', () => {
     const block = '<div>\n<input type="checkbox">\n</div>'
     expect(texts(`${block}\n\n<input type="checkbox">\n\nafter‸`)).toEqual([block, '<input type="checkbox">'])

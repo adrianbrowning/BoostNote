@@ -17,7 +17,9 @@ import { selectionTouches } from './selection.ts'
 
 /**
  * The inline HTML spans of the note's top-level paragraphs and headings, in document order (`blockInlineSpans`). A
- * block whose source holds no `<` holds no tag, so it is skipped without a walk of its inline tree. A block whose
+ * block whose source holds no `<` holds no tag, so it is skipped without a walk of its inline tree. A paragraph whose
+ * first line is one start tag ending in `/>` (`SELF_CLOSING_LINE`) is an HTML block to markdown-it, so it holds no
+ * span whether its construct renders or stays source, and a source-kept one shows its tags as source. A block whose
  * source the pass before also held takes its spans from there (`lastSpans`) when it holds no tag pair, or when the
  * note's link reference and footnote definitions are unchanged, so an edit outside a definition walks only the blocks
  * it changed. Spans and readings come only from the pass just before: a keystroke that changes which blocks the note
@@ -37,6 +39,8 @@ export const inlineHtmlSpans: (state: EditorState) => readonly InlineSpan[] = pe
       if (!INLINE_HTML_PARENTS[cursor.name]) continue
       const text = state.doc.sliceString(cursor.from, cursor.to)
       if (!text.includes('<')) continue
+      // markdown-it reads such a paragraph as an HTML block, so it holds no inline HTML (`htmlConstructs`).
+      if (cursor.name === 'Paragraph' && SELF_CLOSING_LINE.test(text.slice(0, text.indexOf('\n') >>> 0))) continue
       let held = blocks.get(text) ?? lastSpans.get(text)
       if (held?.key !== undefined && held.key !== noteDefinitions(state).key) held = undefined
       if (!held) {
@@ -59,6 +63,13 @@ export const inlineHtmlSpans: (state: EditorState) => readonly InlineSpan[] = pe
 export const revealedInlineSpans: (state: EditorState) => readonly InlineSpan[] = perState((state) =>
   inlineHtmlSpans(state).filter((span) => selectionTouches(state, span.from, span.to)),
 )
+
+/**
+ * A line that is one complete start tag ending in `/>`, then only whitespace: an HTML block in markdown-it (CommonMark
+ * type 7, whose start tag may end in `/>`), but a paragraph in lezer, whose type-7 rule has no `/` before the `>`.
+ */
+export const SELF_CLOSING_LINE =
+  /^<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][A-Za-z0-9:._-]*(?:\s*=\s*(?:[^"'=<>`\s]+|'[^']*'|"[^"]*"))?)*\s*\/>\s*$/
 
 /** Top-level blocks whose inline HTML renders: paragraphs and headings. */
 const INLINE_HTML_PARENTS: Record<string, true> = {
