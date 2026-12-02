@@ -226,6 +226,8 @@ describe('HTML block widgets', () => {
     '<details>\n<summary>S</summary>\n\nText ~a<!--x-->b~ more\n\n</details>',
     '<div>\n\nText <ab:x<!--hidden--> more\n\n</div>',
     '<details>\n<summary>S</summary>\n\nText <ab:x<!--hidden--> more\n\n</details>',
+    '<div>\n\nText [a](javascript:x "<!--hidden-->") more\n\n</div>',
+    '<details>\n<summary>S</summary>\n\nText [a](javascript:x "<!--hidden-->") more\n\n</details>',
   ])('keeps as source a construct holding markup that lezer reads as text and markdown-it as HTML: %j', (block) => {
     expect(widgets(`${block}\n\nend‸`).filter((item) => item.widget instanceof HtmlBlockWidget)).toEqual([])
   })
@@ -435,6 +437,23 @@ describe('HTML block widgets', () => {
     expect(htmlConstructs(state)).toHaveLength(1)
     expect(freshConstructChecks()).toBe(0)
     for (const char of 'abc') {
+      const at = state.doc.toString().indexOf(' here')
+      state = state.update({ changes: { from: at, insert: char } }).state
+      expect(htmlConstructs(state)).toHaveLength(1)
+      expect(freshConstructChecks()).toBe(0)
+    }
+  })
+
+  it.each([
+    'an autolink <https://example.com> and <me@example.com>',
+    'a destination [a](<docs/a b.md>) and a title [b](c.md "<em>")',
+    'escapes \\<b and \\<!-- x',
+  ])('renders no construct with markdown-it for its check while typing inside one holding %s', (body) => {
+    // Sources no other test checks, so none comes from an earlier pass.
+    let state = parsed(`<div align="center">\n\ntyping here ${body}\n\n</div>\n\nafter`)
+    expect(htmlConstructs(state)).toHaveLength(1)
+    expect(freshConstructChecks()).toBe(0)
+    for (const char of 'ab') {
       const at = state.doc.toString().indexOf(' here')
       state = state.update({ changes: { from: at, insert: char } }).state
       expect(htmlConstructs(state)).toHaveLength(1)

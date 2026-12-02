@@ -6,7 +6,7 @@ import { decodeHTMLAttribute } from 'entities'
 import { HTML_POLICY } from '../../shared/html-policy.ts'
 import { type FragmentHtml, fragmentHtml } from '../render/fragment.ts'
 import { keepsInput } from '../render/sanitize.ts'
-import { usedDefinitions, VOID_ELEMENTS } from './inline-html.ts'
+import { readsNoHtml, usedDefinitions, VOID_ELEMENTS } from './inline-html.ts'
 import { perState, perTree } from './memo.ts'
 import { selectionTouches } from './selection.ts'
 
@@ -149,8 +149,10 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  *   elsewhere in the widget's HTML, and lezer reads as text some markup that markdown-it writes as HTML (a lowercase
  *   declaration `<!doctype x>`, a comment in a subscript run, an autolink that lezer reads over a comment). So a
  *   construct that would render by the rules above and holds a tag that starts in one block and ends in a later one,
- *   or a `<` of text outside code (`TEXT_NODES`) that a letter, `!`, `?` or `/` follows (`unsure`), is also rendered
- *   as its widget renders
+ *   or a `<` of text that a letter, `!`, `?` or `/` follows (`unsure`), outside code (`TEXT_NODES`) and outside what
+ *   markdown-it reads no HTML in as lezer reads it (`readsNoHtml`: a backslash escape, an autolink holding no `<` after
+ *   its first, the destination or title of a link markdown-it reads as that link, not one with a `javascript:`
+ *   destination), is also rendered as its widget renders
  *   it (`fragmentHtml`, with the note's link reference definitions its source can look up, `usedDefinitions`, the
  *   same ones its widget gets), and
  *   stays source when that HTML, read as the browser reads it, holds markup that the browser drops with its text, a
@@ -598,9 +600,10 @@ interface StandIn {
   /** Where each `<block>` and `</block>` that stands in for markdown-it's block tags starts in `html`, ascending. */
   wrappers: number[]
   /**
-   * Where each `<` of text outside code that a letter, `!`, `?` or `/` follows is in `html`, blanked, ascending: lezer
-   * read no HTML there, but markdown-it may (a lowercase declaration `<!doctype x>`, a comment in a subscript run, an
-   * autolink that lezer reads over a comment).
+   * Where each `<` of text that a letter, `!`, `?` or `/` follows is in `html`, blanked, ascending, outside code and
+   * outside what markdown-it reads no HTML in (`readsNoHtml`): lezer read no HTML there, but markdown-it may (a
+   * lowercase declaration `<!doctype x>`, a comment in a subscript run, an autolink that lezer reads over a comment, a
+   * comment in the title of a link whose destination markdown-it refuses).
    */
   textMarkup: number[]
 }
@@ -632,7 +635,11 @@ function standInHtml(state: EditorState): StandIn {
   let at = 0
   /** Nodes entered and not yet left, the Document left out. */
   let level = 0
-  /** Writes the source up to `to` as text; `code` when it is the content of a `TEXT_NODES` node, which is never HTML. */
+  const read = (from: number, to: number) => source.slice(from, to)
+  /**
+   * Writes the source up to `to` as text; `code` when it is the content of a `TEXT_NODES` node or of one that
+   * markdown-it reads no HTML in (`readsNoHtml`), so no `<` of it goes to `textMarkup`.
+   */
   const text = (to: number, code = false) => {
     const part = source.slice(at, to)
     if (!code) {
@@ -687,7 +694,8 @@ function standInHtml(state: EditorState): StandIn {
         html += '<block>'
       }
       if (QUOTED_MARKUP[node.name]) html += '"">'
-      if (TEXT_NODES[node.name]) {
+      // A `<` that markdown-it reads as text, as lezer does (`readsNoHtml`), starts no markup in either parser.
+      if (TEXT_NODES[node.name] || readsNoHtml(node, read)) {
         close(node, true)
         return false
       }

@@ -150,14 +150,24 @@ const VOID_TAGS = new Set([...VOID_ELEMENTS].filter((tag) => INLINE_TAGS.has(tag
 const TEXT_SPANS: Record<string, true> = { InlineCode: true, Escape: true, InlineMath: true }
 
 /**
- * Whether a node of a block's inline tree, outside an image, is text where markdown-it reads no HTML although its
- * source holds a `<`: a `TEXT_SPANS` node, an autolink whose only `<` is its first character (markdown-it's autolink
- * holds no further `<`), and the destination or title of a link.
+ * Whether a node of an inline tree, outside an image, is text where markdown-it reads no HTML although its source
+ * holds a `<`: a `TEXT_SPANS` node, an autolink whose only `<` is its first character (markdown-it's autolink holds no
+ * further `<`), and the destination or title of a link that markdown-it reads as that inline link (`readsInlineLink`:
+ * not one whose destination it refuses, such as `javascript:`, where it reads the title as text and HTML). `read` gives
+ * the document's text between two offsets.
  */
-function readsNoHtml(node: SyntaxNodeRef, text: string): boolean {
+export function readsNoHtml(node: SyntaxNodeRef, read: (from: number, to: number) => string): boolean {
   if (TEXT_SPANS[node.name]) return true
-  if (node.name === 'Autolink') return !text.includes('<', 1)
-  return (node.name === 'URL' || node.name === 'LinkTitle') && node.node.parent?.name === 'Link'
+  if (node.name === 'Autolink') return !read(node.from + 1, node.to).includes('<')
+  if (node.name !== 'URL' && node.name !== 'LinkTitle') return false
+  const link = node.node.parent
+  if (link?.name !== 'Link') return false
+  for (let mark = link.firstChild; mark; mark = mark.nextSibling) {
+    if (mark.name === 'LinkMark' && read(mark.from, mark.to) === '(') {
+      return readsInlineLink(read(link.from, link.to), mark.from - link.from, link.to - link.from)
+    }
+  }
+  return false
 }
 
 /** An inline HTML span in the document: a void tag, or from the `<` of an opening tag to the `>` of its closing tag. */
@@ -212,7 +222,8 @@ interface OpenTags {
  * - A pair stays source when it holds HTML that lezer's tree and markdown-it may read differently: any node
  *   in it, other than an inline parent, an image, an `HTMLTag` (the tag rules below apply to tags) or a node
  *   markdown-it reads as text (`readsNoHtml`: a code span, a backslash escape, inline math, an autolink with no `<`
- *   after its first character, a link destination or title), whose source holds a `<`. That covers a comment, a
+ *   after its first character, the destination or title of a link markdown-it reads as that link), whose source holds
+ *   a `<`. That covers a comment, a
  *   processing instruction and HTML that lezer keeps opaque, such as inside a superscript (`^…^`) or subscript
  *   (`~…~`) run, which markdown-it reads as HTML, and an autolink such as `<ab:x<!--c-->` that lezer reads over a
  *   comment.
@@ -237,13 +248,15 @@ interface OpenTags {
  *   text of a Markdown link, or between an `<a …>` and its `</a>`), where it turns no URL into a link of its own.
  *
  * One pass over the block's inline tree (`TreeCursor.iterate`): each tag is pushed and popped once, and the
- * walk reads the source of each other node it does not enter once; those nodes never overlap. For a block with
+ * walk reads the source of each other node it does not enter once (and of the link around a destination or title
+ * holding a `<` once more); those nodes never overlap. For a block with
  * a pair, markdown-it then reads its inline source once and the source of each span (outermost, so they never
  * overlap) at most twice; `readBlock` keeps those readings from one pass to the next while the block's inline source
  * and the note's definitions stay the same.
  */
 function blockInlineSpans(state: EditorState, block: SyntaxNode, readings: Map<string, BlockReading>): BlockSpans {
   const doc = state.doc
+  const readDoc = (from: number, to: number) => doc.sliceString(from, to)
   const pairs: TagPair[] = []
   /** Where each `HTMLTag` outside an image starts. */
   const tags = new Set<number>()
@@ -274,7 +287,7 @@ function blockInlineSpans(state: EditorState, block: SyntaxNode, readings: Map<s
       }
       if (imageDepth > 0 || node.name !== 'HTMLTag') {
         const text = doc.sliceString(node.from, node.to)
-        if (text.includes('<') && (imageDepth > 0 ? !TEXT_SPANS[node.name] : !readsNoHtml(node, text))) {
+        if (text.includes('<') && (imageDepth > 0 ? !TEXT_SPANS[node.name] : !readsNoHtml(node, readDoc))) {
           poison = node.from
         }
         return false
