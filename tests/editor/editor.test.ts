@@ -390,6 +390,18 @@ describe('createLivePreviewEditor', () => {
     expect(linkAt(editor.view.state, 1)).toBeUndefined()
   })
 
+  it.each([
+    ['a top-level table', '| a |\n| - |\n| [other](../other.md) |\n\nend', '.cm-lp-table:not(.cm-lp-table-nested)'],
+    ['a table in a list item', '- item\n\n  | a |\n  | - |\n  | [other](../other.md) |\n\nend', '.cm-lp-table-nested'],
+  ])('keeps a plain click on a link in %s from navigating', (_, doc, table) => {
+    const { parent } = mount(doc)
+    const link = parent.querySelector(`${table} a[href]`)
+    if (!link) throw new Error('no link in the table')
+    const click = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })
+    link.dispatchEvent(click)
+    expect(click.defaultPrevented).toBe(true)
+  })
+
   it('inserts pasted images through saveAsset', async () => {
     const saveAsset = vi.fn(async (file: File) => `./note.assets/${file.name}`)
     const { editor } = mount('before ', { saveAsset })

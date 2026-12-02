@@ -269,6 +269,20 @@ describe('inline HTML widgets', () => {
     expect(spans).toEqual(blocks.flatMap((_, i) => [`<kbd>K${i}</kbd>`, '<b>b</b>']))
   })
 
+  it('takes a walked block’s reading from the pass before when only its heading marks changed', () => {
+    const parsed = (state: EditorState) => {
+      ensureSyntaxTree(state, state.doc.length, 5000)
+      return state.update({}).state
+    }
+    const state = parsed(markdownState('# A <kbd>K</kbd>\n\nPress <b>b</b> now\n\n‸'))
+    buildPreviewWidgets(state)
+    const edited = parsed(state.update({ changes: { from: 0, insert: '#' } }).state)
+    const spans = decorationList(buildPreviewWidgets(edited)).map((range) => edited.sliceDoc(range.from, range.to))
+    expect(walkedBlocks()).toBe(1)
+    expect(freshBlockReadings()).toBe(0)
+    expect(spans).toEqual(['<kbd>K</kbd>', '<b>b</b>'])
+  })
+
   it('keeps tags in an image label as source when the label holds a linked or emphasized image', () => {
     for (const doc of [
       '![[![a](b.png)](c) <kbd>K</kbd>](d.png)',

@@ -464,6 +464,18 @@ describe('HTML block widget in a mounted editor', () => {
     expect(details.open).toBe(true)
   })
 
+  it('keeps an opened details widget holding a reference link when a footnote definition elsewhere is added', () => {
+    const doc = '<details>\n<summary>More</summary>\n\n[label][r]\n\n</details>\n\n[r]: https://example.com'
+    const mounted = mountEditor(doc)
+    editor = mounted.editor
+    const details = mounted.parent.querySelector('.cm-lp-html-block details') as HTMLDetailsElement
+    details.open = true
+    editor.view.dispatch({ changes: { from: doc.length, insert: '\n\n[^n]: A note.' } })
+    expect(mounted.parent.querySelector('.cm-lp-html-block details')).toBe(details)
+    expect(details.open).toBe(true)
+    expect(details.querySelector('a')?.getAttribute('href')).toBe('https://example.com')
+  })
+
   it('keeps an opened details widget with no reference link when a reference definition elsewhere changes', () => {
     const doc = '<details>\n<summary>More</summary>\n\nBody\n\n</details>\n\n[r]: https://example.com'
     const mounted = mountEditor(doc)

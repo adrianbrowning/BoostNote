@@ -189,10 +189,11 @@ returns `{ view, setDoc(doc, { preserveSelection }), setReadOnly, setTheme, focu
   visible follows on the span's source line is left out, as the source line break already ends the line. While the
   selection touches the span its exact source shows, with no marker hidden and no inner widget built in it; a cursor
   elsewhere in its paragraph keeps it rendered, and an unfocused editor renders it under the cursor too. The spans are
-  kept per syntax tree and the revealed ones per state (`live-preview/memo.ts`), and each pass takes a block's spans
-  from the pass before when the block's source and the note's link reference and footnote definitions are unchanged,
-  so a keystroke outside a definition walks and reads only the edited block again, and a selection-only change scans
-  no block.
+  kept per syntax tree and the revealed ones per state (`live-preview/memo.ts`). A block's spans and reading come only
+  from the pass just before (see `inlineHtmlSpans`): a keystroke outside a definition that leaves the other blocks as
+  they were walks and reads only the edited block again, a keystroke that changes which blocks the note holds (for
+  example closing a code fence above paragraphs) walks and reads each block it brings back, and a selection-only
+  change scans no block.
 - **Syntax.** GFM via `@lezer/markdown` plus a small math extension (`syntax/math.ts`); `$5 and $6`
   stays text. Fenced code highlights with `@codemirror/language-data`, loaded on first use.
 - **Mermaid** is imported on first diagram (`render/mermaid.ts`), `securityLevel: 'strict'`, theme
