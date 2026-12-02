@@ -187,6 +187,22 @@ describe('inline HTML widgets', () => {
     ])
   })
 
+  it('renders a pair holding inline math, an autolink or a link destination or title with a `<`', () => {
+    for (const span of [
+      '<mark>$x < y$</mark>',
+      '<span>$a<b$</span>',
+      '<span><https://x></span>',
+      '<b>[a](<x y>)</b>',
+      '<b>[a](x "1 < 2")</b>',
+    ]) {
+      expect(
+        inline(`Text ${span} more\n\n‸`).filter((w) => w.inline),
+        span,
+      ).toEqual([{ inline: true, block: false, text: span }])
+    }
+    expect(inline('Text <span><ab:x<!--c--></span> more\n\n‸')).toEqual([])
+  })
+
   it('keeps a pair as source inside a footnote reference, as markdown-it reads no HTML there', () => {
     expect(inline('Text [^<b>n</b>] more\n\n[^<b>n</b>]: note\n\n‸')).toEqual([])
     // With no definition, markdown-it reads the brackets as text and the tags as HTML.

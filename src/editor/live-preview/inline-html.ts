@@ -1,6 +1,6 @@
 import { syntaxTree } from '@codemirror/language'
 import type { EditorState, Text } from '@codemirror/state'
-import type { SyntaxNode } from '@lezer/common'
+import type { SyntaxNode, SyntaxNodeRef } from '@lezer/common'
 import type { Token } from 'markdown-it'
 
 import { HTML_POLICY } from '../../shared/html-policy.ts'
@@ -137,8 +137,22 @@ export const VOID_ELEMENTS: ReadonlySet<string> = new Set([
 const INLINE_TAGS = new Set(PHRASING_TAGS.filter((tag) => HTML_POLICY.allowedTags.includes(tag)))
 /** HTML's void elements (`VOID_ELEMENTS`) among `INLINE_TAGS`, each a span on its own. */
 const VOID_TAGS = new Set([...VOID_ELEMENTS].filter((tag) => INLINE_TAGS.has(tag)))
-/** Inline nodes whose `<` markdown-it escapes as text, so they never hide HTML from a span. */
-const TEXT_SPANS: Record<string, true> = { InlineCode: true, Escape: true }
+/**
+ * Inline nodes whose `<` markdown-it reads as text, so they never hide HTML from a span: code spans and escapes,
+ * which it escapes, and inline math, whose rules (`src/shared/markdown-math.ts`) mirror lezer's (`syntax/math.ts`).
+ */
+const TEXT_SPANS: Record<string, true> = { InlineCode: true, Escape: true, InlineMath: true }
+
+/**
+ * Whether a node of a block's inline tree, outside an image, is text where markdown-it reads no HTML although its
+ * source holds a `<`: a `TEXT_SPANS` node, an autolink whose only `<` is its first character (markdown-it's autolink
+ * holds no further `<`), and the destination or title of a link.
+ */
+function readsNoHtml(node: SyntaxNodeRef, text: string): boolean {
+  if (TEXT_SPANS[node.name]) return true
+  if (node.name === 'Autolink') return !text.includes('<', 1)
+  return (node.name === 'URL' || node.name === 'LinkTitle') && node.node.parent?.name === 'Link'
+}
 
 /** An inline HTML span in the document: a void tag, or from the `<` of an opening tag to the `>` of its closing tag. */
 interface InlineSpan extends SpanRendering {
@@ -190,14 +204,16 @@ interface OpenTags {
  * - An allow-listed closing tag pairs with the innermost unmatched opening tag of its name, as HTML nests them.
  *   An opening tag with no closing tag, and a closing tag with no opening tag, stay source.
  * - A pair stays source when it holds HTML that lezer's tree and markdown-it may read differently: any node
- *   in it, other than an inline parent, an image, an `HTMLTag` (the tag rules below apply to tags), a code span
- *   (`InlineCode`) or a backslash escape (`Escape`), whose source holds a `<`. That covers a comment, a
+ *   in it, other than an inline parent, an image, an `HTMLTag` (the tag rules below apply to tags) or a node
+ *   markdown-it reads as text (`readsNoHtml`: a code span, a backslash escape, inline math, an autolink with no `<`
+ *   after its first character, a link destination or title), whose source holds a `<`. That covers a comment, a
  *   processing instruction and HTML that lezer keeps opaque, such as inside a superscript (`^…^`) or subscript
- *   (`~…~`) run, which markdown-it reads as HTML; code spans and escapes are excepted, as markdown-it escapes them.
+ *   (`~…~`) run, which markdown-it reads as HTML, and an autolink such as `<ab:x<!--c-->` that lezer reads over a
+ *   comment.
  * - A pair stays source when it holds a tag not in `INLINE_TAGS` (off `HTML_POLICY.allowedTags`, as `<script>` or
  *   `<blink>`, or block-level, as `<div>`), an unmatched tag or a pair that stays source. Opening tags left
  *   unmatched inside a pair are dropped, so they never pair across its closing tag.
- * - A pair stays source when an image in it holds a `<` outside a code span or escape, as in its label: an
+ * - A pair stays source when an image in it holds a `<` outside a code span, escape or inline math, as in its label: an
  *   image's alt text drops HTML, so it would not show. Tags in an image never pair.
  * - A span inside a later one is dropped for it.
  * - A pair renders only when markdown-it agrees with it (`spanRendering`), checked only for pairs that no pushed
@@ -251,7 +267,10 @@ function blockInlineSpans(state: EditorState, block: SyntaxNode, readings: Map<s
         return undefined
       }
       if (imageDepth > 0 || node.name !== 'HTMLTag') {
-        if (!TEXT_SPANS[node.name] && doc.sliceString(node.from, node.to).includes('<')) poison = node.from
+        const text = doc.sliceString(node.from, node.to)
+        if (text.includes('<') && (imageDepth > 0 ? !TEXT_SPANS[node.name] : !readsNoHtml(node, text))) {
+          poison = node.from
+        }
         return false
       }
       tags.add(node.from)
