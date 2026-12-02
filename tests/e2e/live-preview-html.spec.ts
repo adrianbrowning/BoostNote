@@ -148,7 +148,8 @@ test.describe('inline HTML', () => {
 
 test.describe('an HTML block', () => {
   const CENTERED = '<div align="center">\n\n**Centered**\n\n</div>'
-  test.use({ files: { 'centered.md': `Intro paragraph.\n\n${CENTERED}\n\nAfter paragraph.\n` } })
+  const CENTERED_NOTE = `Intro paragraph.\n\n${CENTERED}\n\nAfter paragraph.\n`
+  test.use({ files: { 'centered.md': CENTERED_NOTE } })
 
   test('a div block renders its bold Markdown and a click on it shows its exact source', async ({ app }) => {
     const { page } = app
@@ -160,8 +161,6 @@ test.describe('an HTML block', () => {
     await expect(editor.getByRole('strong')).toHaveText('Centered')
     await strong.click()
     await expect(editor.getByRole('strong')).toHaveCount(0)
-    for (const line of CENTERED.split('\n').filter((text) => text !== '')) {
-      await expect(editor.getByText(line, { exact: true })).toBeVisible()
-    }
+    await expect.poll(() => editor.locator('.cm-line').allTextContents()).toEqual(CENTERED_NOTE.split('\n'))
   })
 })
