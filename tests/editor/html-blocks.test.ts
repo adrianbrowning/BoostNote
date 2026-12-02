@@ -96,6 +96,17 @@ describe('HTML block widgets', () => {
     expect(widgets(`${block}\n\nafter‸`)).toEqual([])
   })
 
+  it.each([
+    '<div>\n<?x y?>\n</div>',
+    '<div>\n<!x y>\n</div>',
+    '<div>\n<![CDATA[x]]>\n</div>',
+    '<div>\n</ 1>\n</div>',
+    '<div>\n</>\n</div>',
+    '<div>\n\nText <?x?> more\n\n</div>',
+  ])('keeps a construct holding markup the browser reads as a comment or drops as source: %j', (block) => {
+    expect(widgets(`${block}\n\nafter‸`)).toEqual([])
+  })
+
   it('renders a details construct holding an HTML comment, whose inner tags are not checked', () => {
     const details = '<details>\n<summary>S</summary>\n\n<!-- c -->\n\nbody\n\n</details>'
     expect(texts(`${details}\n\nafter‸`)).toEqual([details])

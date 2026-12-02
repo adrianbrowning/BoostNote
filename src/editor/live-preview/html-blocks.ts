@@ -138,14 +138,15 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  *   block that ended with all its sections closed. An unclosed construct is left out, and so is one nested in
  *   another that renders. A void element (`VOID_ELEMENTS`, such as `<img>` or `<hr>`) has no end tag: a construct
  *   it opens ends at the block holding its start tag's `>`.
- * - **Inner tags.** A construct of any element but `details` stays source when it holds an HTML comment
- *   (`<!-- -->`), a tag off the allow-list (`<script>`, `<style>`, `<blink>`) or
- *   an unmatched one: a start tag of a non-void element with no end tag of its name in nesting order, an end tag
- *   with no start tag, or an end tag of a void element. Every comment and tag the scan reads in it counts (the
- *   stand-in `<block>` tags do not), in any block and scope; a processing instruction, declaration or CDATA section
- *   does not. A construct that stays source shows its own tags as source, and the constructs inside it render by
- *   these rules, as inside an unclosed one. The inner tags and comments of a `<details>` construct are not checked:
- *   it renders by the rules above alone.
+ * - **Inner tags.** A construct of any element but `details` stays source when it holds markup that the browser drops
+ *   with its text: an HTML comment (`<!-- -->`), a bogus comment (a processing instruction `<?…>`, a declaration
+ *   `<!…>`, a CDATA section `<![CDATA[…]]>`, `</` before a character other than a letter or `>`) or `</>`; a tag off
+ *   the allow-list (`<script>`, `<style>`, `<blink>`); or an unmatched tag: a start tag of a non-void element with no
+ *   end tag of its name in nesting order, an end tag with no start tag, or an end tag of a void element. Every such
+ *   piece of markup and tag the scan reads in it counts (the stand-in `<block>` tags do not), in any block and scope.
+ *   A construct that stays source shows its own tags as source, and the constructs inside it render by these rules,
+ *   as inside an unclosed one. The inner tags and comments of a `<details>` construct are not checked: it renders by
+ *   the rules above alone.
  *
  * Every pass takes time linear in the note length, plus a binary search per construct (O(n log n) at worst): one
  * iterative walk of the syntax tree builds the stand-in HTML (`standInHtml`), and one scan per element name that
@@ -333,9 +334,10 @@ interface FoundConstruct extends HtmlConstruct {
 }
 
 /**
- * A start or end tag that `scanTags` read: where it starts in the stand-in HTML and its name in lower case. An HTML
- * comment (`<!-- -->`) is read as a tag with an empty name, which is off the allow-list, so a construct of any element
- * but `details` (whose inner tags are not checked) holding one stays source.
+ * A start or end tag that `scanTags` read: where it starts in the stand-in HTML and its name in lower case. Markup that
+ * the browser drops with its text (`scanTags`'s `onDropped`: a comment, a bogus comment such as `<?…>`, or `</>`) is
+ * read as a tag with an empty name, which is off the allow-list, so a construct of any element but `details` (whose
+ * inner tags are not checked) holding one stays source.
  */
 interface ReadTag {
   start: number
@@ -512,14 +514,14 @@ function standInHtml(state: EditorState): StandIn {
 
 /**
  * Calls `onTag` with the start, the end (after its `>`), the name (in lower case) and the kind of each start and end
- * tag that the browser's HTML tokenizer reads in `html`, and `onComment` with the start of each comment (`<!--`), in
- * one linear pass. Like that tokenizer it skips comments (`<!-->` and `<!--->` are whole comments, `-->` and `--!>`
- * end one), bogus comments up to the first
- * `>` (`<?…`, `<!…` such as `<![CDATA[…`, and `</` before a non-letter), attribute values (quoted only right
- * after `=`), and the content of raw-text elements up to an end tag of the same name (script with its escaped
- * and double-escaped states; plaintext runs to the end). A tag name runs to a space, `/` or `>`, and a tag that
- * the text ends inside is no tag. When a skip would run past an offset of `restarts` (ascending) and
- * `mayRestart()` holds, scanning starts afresh at that offset instead; the skip then scans no further than that
+ * tag that the browser's HTML tokenizer reads in `html`, and `onDropped` with the start of each piece of markup that
+ * the browser drops with its text: a comment (`<!--`), a bogus comment (`<?…`, `<!…` such as `<![CDATA[…`, and `</`
+ * before a character other than a letter or `>`) and `</>`, in one linear pass. Like that tokenizer it skips comments
+ * (`<!-->` and `<!--->` are whole comments, `-->` and `--!>` end one), bogus comments up to the first `>`, attribute
+ * values (quoted only right after `=`), and the content of raw-text elements up to an end tag of the same name
+ * (script with its escaped and double-escaped states; plaintext runs to the end). A tag name runs to a space, `/` or
+ * `>`, and a tag that the text ends inside is no tag. When a skip would run past an offset of `restarts` (ascending)
+ * and `mayRestart()` holds, scanning starts afresh at that offset instead; the skip then scans no further than that
  * offset, so each character is scanned a bounded number of times.
  */
 function scanTags(
@@ -527,7 +529,7 @@ function scanTags(
   restarts: readonly number[],
   mayRestart: () => boolean,
   onTag: (start: number, end: number, name: string, closing: boolean) => void,
-  onComment: (start: number) => void,
+  onDropped: (start: number) => void,
 ): void {
   let nextRestart = 0
   /** The first offset of `restarts` after `from` when scanning may start afresh there, else the text's length. */
@@ -538,19 +540,20 @@ function scanTags(
   for (let at = html.indexOf('<'); at !== -1; ) {
     const next = html.charAt(at + 1)
     let resume: number
-    if (next === '!') {
+    if (next === '!' || next === '?') {
+      onDropped(at)
       const limit = limitAfter(at)
-      const comment = html.startsWith('--', at + 2)
-      if (comment) onComment(at)
-      resume = comment ? commentEnd(html, at + 4, limit) : bogusCommentEnd(html, at + 2, limit)
-    } else if (next === '?') {
-      resume = bogusCommentEnd(html, at + 2, limitAfter(at))
+      resume =
+        next === '!' && html.startsWith('--', at + 2)
+          ? commentEnd(html, at + 4, limit)
+          : bogusCommentEnd(html, at + 2, limit)
     } else {
       const closing = next === '/'
       const nameFrom = closing ? at + 2 : at + 1
       const first = html.charAt(nameFrom)
       if (!/^[a-z]$/i.test(first)) {
-        // `<` before a non-letter is text; `</>` is dropped.
+        // `<` before a non-letter is text; `</>` is dropped, and `</` before any other non-letter starts a bogus comment.
+        if (closing && first !== '') onDropped(at)
         resume = !closing ? at + 1 : first === '>' ? nameFrom + 1 : bogusCommentEnd(html, nameFrom, limitAfter(at))
       } else {
         let nameTo = nameFrom + 1
