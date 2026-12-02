@@ -138,12 +138,14 @@ returns `{ view, setDoc(doc, { preserveSelection }), setReadOnly, setTheme, focu
   opens an allow-listed element (`<div>`, `<p>`, a raw `<table>`, a block `<img>`, `<details>`, …) to the block
   holding its matching closing tag (nesting counted), or that one block for a void element or a block holding both
   tags. A block whose first tag is off the allow-list (`<script>`, `<style>`, `<iframe>`), an unmatched opening
-  tag, a construct other than `<details>` that holds an HTML comment, a tag off the allow-list or an unmatched tag,
-  a block that starts with an HTML comment and HTML in a blockquote or list item stay source, which is safe; a
-  construct inside one kept as source renders as inside an unclosed one. `htmlConstructs`
-  (`live-preview/html-blocks.ts`) finds the constructs; its JSDoc is the one place that holds the exact rules (a
-  stand-in for markdown-it's HTML whose tags it reads as the browser's tokenizer does, one linear scan per element
-  name that starts an HTML block).
+  tag, a construct other than `<details>` that holds an HTML comment or other markup the browser drops with its text
+  (`<?…>`, `<!…>`, `<![CDATA[…]]>`), a tag off the allow-list or an unmatched tag, or whose widget HTML (markdown-it's
+  output for it, where an attribute value open across blocks may end elsewhere) holds such markup or tags, a block
+  that starts with an HTML comment and HTML in a blockquote or list item stay source, which is safe; a construct
+  inside one kept as source renders as inside an unclosed one, unless its widget HTML kept the outer one source.
+  `htmlConstructs` (`live-preview/html-blocks.ts`) finds the constructs; its JSDoc is the one place that holds the
+  exact rules (a stand-in for markdown-it's HTML whose tags it reads as the browser's tokenizer does, one linear scan
+  per element name that starts an HTML block, then a check of each construct's own rendered HTML).
 
   The widget (`HtmlBlockWidget`) covers the construct's full lines. While the selection touches a construct, all its
   lines show as exact source: no inner widget is built and no marker is hidden there. Its content is
