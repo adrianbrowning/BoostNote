@@ -352,20 +352,25 @@ export interface KeyedDefinitions {
 /** The definitions of each document as markdown-it reads them. */
 const definitionsByDoc = new WeakMap<Text, KeyedDefinitions>()
 
+/** The definitions `noteDefinitions` read last, whose key strings a later document with equal keys shares. */
+let lastDefinitions: KeyedDefinitions | undefined
+
 /**
  * The link reference and footnote definitions of the document (`readDefinitions`), read once per document and shared
- * by the inline HTML spans and the HTML block widgets.
+ * by the inline HTML spans and the HTML block widgets. A key equal to the one read last is that same string, so
+ * comparing keys (as `HtmlBlockWidget.eq` does once per widget on each change) takes constant time, not the length of
+ * the definitions.
  */
 export function noteDefinitions(state: EditorState): KeyedDefinitions {
   let note = definitionsByDoc.get(state.doc)
   if (!note) {
     const definitions = readDefinitions(state.doc.toString())
-    const referencesKey = JSON.stringify(definitions.references)
-    note = {
-      definitions,
-      key: `[${referencesKey},${JSON.stringify(Object.keys(definitions.footnotes))}]`,
-      referencesKey,
-    }
+    let referencesKey = JSON.stringify(definitions.references)
+    if (referencesKey === lastDefinitions?.referencesKey) referencesKey = lastDefinitions.referencesKey
+    let key = `[${referencesKey},${JSON.stringify(Object.keys(definitions.footnotes))}]`
+    if (key === lastDefinitions?.key) key = lastDefinitions.key
+    note = { definitions, key, referencesKey }
+    lastDefinitions = note
     definitionsByDoc.set(state.doc, note)
   }
   return note

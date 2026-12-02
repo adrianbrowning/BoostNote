@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { forceParsing } from '@codemirror/language'
 import type { EditorState } from '@codemirror/state'
 import { afterEach, describe, expect, it } from 'vitest'
 
@@ -333,6 +334,32 @@ describe('HTML block widget in a mounted editor', () => {
     const at = doc.indexOf('example')
     editor.view.dispatch({ changes: { from: at, to: at + 'example'.length, insert: 'example.org' } })
     expect(link()?.getAttribute('href')).toBe('https://example.org.com')
+  })
+
+  it('applies a keystroke in a note with thousands of blocks and link reference definitions in linear time', () => {
+    const mounted: LivePreviewEditor[] = []
+    let run = 0
+    try {
+      const ratio = growthRatio(
+        (size) => {
+          const id = run++
+          const blocks = Array.from({ length: size }, (_, i) => `<p>k${id}x${i}</p>\n\n`).join('')
+          const url = `https://x.dev/${'a'.repeat(2000)}`
+          const definitions = Array.from({ length: size }, (_, i) => `[k${i}]: ${url}/${i}\n`).join('')
+          const { editor: view } = mountEditor(`${blocks}${definitions}\nafter`)
+          mounted.push(view)
+          forceParsing(view.view, view.view.state.doc.length, 1e9)
+          return { view }
+        },
+        ({ view }) => {
+          view.view.dispatch({ changes: { from: view.view.state.doc.length, insert: 'x' } })
+        },
+        1000,
+      )
+      expect(ratio).toBeLessThan(8)
+    } finally {
+      for (const view of mounted) view.destroy()
+    }
   })
 
   it('renders a linked reference image with the note’s definitions', () => {
