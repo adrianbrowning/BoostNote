@@ -150,7 +150,8 @@ returns `{ view, setDoc(doc, { preserveSelection }), setReadOnly, setTheme, focu
   element name that starts an HTML block, reading only from the HTML blocks where that name's tags appear, then a
   check of a construct's own rendered HTML only when it holds a tag across blocks or a `<` of text before a letter,
   `!`, `?` or `/`, outside code and outside what markdown-it also reads as text (an escape, an autolink, the
-  destination or title of a link it reads as that link), which lezer reads as text but markdown-it may read as HTML).
+  destination or title of a link it reads as that link, a link reference definition it reads as lezer does), which
+  lezer reads as text but markdown-it may read as HTML).
 
   The widget (`HtmlBlockWidget`) covers the construct's full lines. While the selection touches a construct, all its
   lines show as exact source: no inner widget is built and no marker is hidden there. Its content is

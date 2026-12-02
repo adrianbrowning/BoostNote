@@ -4,9 +4,9 @@ import type { SyntaxNodeRef } from '@lezer/common'
 import { decodeHTMLAttribute } from 'entities'
 
 import { HTML_POLICY } from '../../shared/html-policy.ts'
-import { type FragmentHtml, fragmentHtml } from '../render/fragment.ts'
+import { definitionTarget, type FragmentHtml, fragmentHtml, normalizeReference } from '../render/fragment.ts'
 import { keepsInput } from '../render/sanitize.ts'
-import { readsNoHtml, usedDefinitions, VOID_ELEMENTS } from './inline-html.ts'
+import { noteDefinitions, readsNoHtml, usedDefinitions, VOID_ELEMENTS } from './inline-html.ts'
 import { perState, perTree } from './memo.ts'
 import { selectionTouches } from './selection.ts'
 
@@ -147,12 +147,14 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  * - **Rendered HTML.** The stand-in cannot tell every quote markdown-it writes (a linkified URL, a footnote
  *   reference, an aligned table cell; none for inline math), so an attribute value left open across blocks may end
  *   elsewhere in the widget's HTML, and lezer reads as text some markup that markdown-it writes as HTML (a lowercase
- *   declaration `<!doctype x>`, a comment in a subscript run, an autolink that lezer reads over a comment). So a
+ *   declaration `<!doctype x>`, a comment in a subscript run, an autolink that lezer reads over a comment, a comment in
+ *   a link reference definition markdown-it refuses and reads as a paragraph). So a
  *   construct that would render by the rules above and holds a tag that starts in one block and ends in a later one,
  *   or a `<` of text that a letter, `!`, `?` or `/` follows (`unsure`), outside code (`TEXT_NODES`) and outside what
  *   markdown-it reads no HTML in as lezer reads it (`readsNoHtml`: a backslash escape, an autolink holding no `<` after
  *   its first, the destination or title of a link markdown-it reads as that link, not one with a `javascript:`
- *   destination), is also rendered as its widget renders
+ *   destination), or such a `<` in the text of a link reference definition that markdown-it does not read as lezer
+ *   does (`readsDefinition`), is also rendered as its widget renders
  *   it (`fragmentHtml`, with the note's link reference definitions its source can look up, `usedDefinitions`, the
  *   same ones its widget gets), and
  *   stays source when that HTML, read as the browser reads it, holds markup that the browser drops with its text, a
@@ -163,7 +165,9 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  *   no markup in either parser), so typing inside it renders nothing with markdown-it until its widget shows.
  *
  * Every pass takes time linear in the note length, plus binary searches (O(n log n) at worst): one iterative walk of
- * the syntax tree builds the stand-in HTML (`standInHtml`), one regular-expression pass finds where the text of a tag
+ * the syntax tree builds the stand-in HTML (`standInHtml`; a link reference definition holding a `<` that may start
+ * markup has it read the note's definitions with markdown-it's block rules, once per document, `noteDefinitions`, which
+ * the widgets read too), one regular-expression pass finds where the text of a tag
  * of each element name that starts an HTML block appears (`nameTagStarts`), and a scan per such name reads its tags
  * (`elementConstructs`), pushing and popping each open element once. A name's scan reads only from the HTML block
  * start before each place its name appears while no element of the name is open, and jumps over the rest, where the
@@ -603,7 +607,8 @@ interface StandIn {
    * Where each `<` of text that a letter, `!`, `?` or `/` follows is in `html`, blanked, ascending, outside code and
    * outside what markdown-it reads no HTML in (`readsNoHtml`): lezer read no HTML there, but markdown-it may (a
    * lowercase declaration `<!doctype x>`, a comment in a subscript run, an autolink that lezer reads over a comment, a
-   * comment in the title of a link whose destination markdown-it refuses).
+   * comment in the title of a link whose destination markdown-it refuses). A link reference definition that holds such
+   * a `<` and that markdown-it does not read as lezer does (`readsDefinition`) adds one offset, where it would be.
    */
   textMarkup: number[]
 }
@@ -663,6 +668,10 @@ function standInHtml(state: EditorState): StandIn {
       if (node.name === 'Document') return
       if (level > 0) text(node.from)
       if (node.name === 'LinkReference') {
+        // markdown-it writes no HTML for a definition it reads; one it refuses becomes a paragraph, HTML and all.
+        if (/<[A-Za-z!?/]/.test(read(node.from, node.to)) && !readsDefinition(state, node, read)) {
+          textMarkup.push(html.length)
+        }
         at = node.to
         return false
       }
@@ -708,6 +717,30 @@ function standInHtml(state: EditorState): StandIn {
     },
   })
   return { html, blocks, scopes, wrappers, textMarkup }
+}
+
+/**
+ * Whether markdown-it reads `node`, a lezer `LinkReference`, as the definition lezer reads there: the note's
+ * definitions (`noteDefinitions`) hold its label with the target its destination and title give (`definitionTarget`).
+ * Otherwise markdown-it may read its lines as a paragraph, as it does a definition whose destination it refuses
+ * (`javascript:`) or whose title it cannot read. A later definition of a label that an earlier one defines differently
+ * counts as unread, which is safe. `read` gives the document's text between two offsets.
+ */
+function readsDefinition(state: EditorState, node: SyntaxNodeRef, read: (from: number, to: number) => string): boolean {
+  let label: string | undefined
+  let destination: string | undefined
+  let title: string | undefined
+  for (let child = node.node.firstChild; child; child = child.nextSibling) {
+    if (child.name === 'LinkLabel') label = read(child.from + 1, child.to - 1)
+    else if (child.name === 'URL') destination = read(child.from, child.to)
+    else if (child.name === 'LinkTitle') title = read(child.from, child.to)
+  }
+  if (label === undefined || destination === undefined) return false
+  const target = definitionTarget(destination, title)
+  const references = noteDefinitions(state).definitions.references
+  const key = normalizeReference(label)
+  const known = Object.hasOwn(references, key) ? references[key] : undefined
+  return target !== undefined && known?.href === target.href && known.title === target.title
 }
 
 /**

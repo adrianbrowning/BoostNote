@@ -221,6 +221,25 @@ export function readsInlineLink(source: string, from: number, max: number): bool
 }
 
 /**
+ * The target that markdown-it's reference rule reads from a link reference definition's destination and title as
+ * written (`title` undefined for none), as `NoteDefinitions.references` holds it: the normalized `href` and the
+ * `title`. `undefined` when it refuses either as a whole: a destination it does not accept (`javascript:`) or a title
+ * it cannot read, such as a `(…)` title holding an unescaped `(`.
+ */
+export function definitionTarget(
+  destination: string,
+  title: string | undefined,
+): { href: string; title: string } | undefined {
+  const read = linkified.helpers.parseLinkDestination(destination, 0, destination.length)
+  if (!read.ok || read.pos !== destination.length) return undefined
+  const href = linkified.normalizeLink(read.str)
+  if (!linkified.validateLink(href)) return undefined
+  if (title === undefined) return { href, title: '' }
+  const titleRead = linkified.helpers.parseLinkTitle(title, 0, title.length)
+  return titleRead.ok && titleRead.pos === title.length ? { href, title: titleRead.str } : undefined
+}
+
+/**
  * markdown-it's inline tokens for `source` (the inline text of a paragraph or heading, or a part of it), read with
  * the note's `definitions` (unset, none) and linkify on or off (`linkify`, as `renderMarkdownFragment` takes it).
  * Each top-level `html_inline` token holds its offset in `source` in `meta.from`; one in an image label (in an image

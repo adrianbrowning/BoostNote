@@ -228,6 +228,10 @@ describe('HTML block widgets', () => {
     '<details>\n<summary>S</summary>\n\nText <ab:x<!--hidden--> more\n\n</details>',
     '<div>\n\nText [a](javascript:x "<!--hidden-->") more\n\n</div>',
     '<details>\n<summary>S</summary>\n\nText [a](javascript:x "<!--hidden-->") more\n\n</details>',
+    '<div>\n\n[a]: javascript:x "<!--hidden-->"\n\n</div>',
+    '<div>\n\n[a]: x (b (<!--hidden-->)\n\n</div>',
+    '<div>\n\n[a]: x\n(b (<!--hidden-->)\n\n</div>',
+    '<details>\n<summary>S</summary>\n\n[a]: javascript:x "<!--hidden-->"\n\n</details>',
   ])('keeps as source a construct holding markup that lezer reads as text and markdown-it as HTML: %j', (block) => {
     expect(widgets(`${block}\n\nend‸`).filter((item) => item.widget instanceof HtmlBlockWidget)).toEqual([])
   })
@@ -236,6 +240,14 @@ describe('HTML block widgets', () => {
     const doc = '<div>\n\n**bold** and 1 < 2\n\n</div>'
     expect(texts(`${doc}\n\nafter‸`)).toEqual([doc])
   })
+
+  it.each(['[a]: https://example.com', '[a]: <docs/a b.md> "<em>"'])(
+    'renders a construct holding a definition markdown-it reads: %j',
+    (definition) => {
+      const doc = `<div>\n\ntext [a]\n\n${definition}\n\n</div>`
+      expect(texts(`${doc}\n\nafter‸`)).toEqual([doc])
+    },
+  )
 
   it('renders a details construct whose inner tags are all allow-listed and matched', () => {
     const details = '<details open>\n<summary>S <kbd>K</kbd></summary>\n\nbody <b>x</b>\n\n</details>'
@@ -451,6 +463,19 @@ describe('HTML block widgets', () => {
   ])('renders no construct with markdown-it for its check while typing inside one holding %s', (body) => {
     // Sources no other test checks, so none comes from an earlier pass.
     let state = parsed(`<div align="center">\n\ntyping here ${body}\n\n</div>\n\nafter`)
+    expect(htmlConstructs(state)).toHaveLength(1)
+    expect(freshConstructChecks()).toBe(0)
+    for (const char of 'ab') {
+      const at = state.doc.toString().indexOf(' here')
+      state = state.update({ changes: { from: at, insert: char } }).state
+      expect(htmlConstructs(state)).toHaveLength(1)
+      expect(freshConstructChecks()).toBe(0)
+    }
+  })
+
+  it('renders no construct with markdown-it for its check while typing inside one holding a definition markdown-it reads', () => {
+    // A source no other test checks, so none comes from an earlier pass.
+    let state = parsed('<div align="center">\n\ntyping here\n\n[a]: <docs/a b.md> "<em>"\n\n</div>\n\nafter')
     expect(htmlConstructs(state)).toHaveLength(1)
     expect(freshConstructChecks()).toBe(0)
     for (const char of 'ab') {
