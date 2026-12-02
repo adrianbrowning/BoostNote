@@ -18,7 +18,7 @@ const IMG = '<img src="images/a.png" alt="a">'
 const texts = (doc: string) => widgets(doc).map((item) => item.text)
 
 describe('HTML block widgets', () => {
-  it.each([DIV, P, TABLE, IMG])('renders %j as one block widget over its full lines', (block) => {
+  it.each([DIV, P, TABLE, IMG, '<hr>'])('renders %j as one block widget over its full lines', (block) => {
     const found = widgets(`Intro\n\n${block}\n\nafter‸`)
     expect(found).toHaveLength(1)
     expect(found[0]).toMatchObject({ block: true, text: block })
@@ -70,6 +70,27 @@ describe('HTML block widgets', () => {
     expect(hidden(doc)).toEqual([])
     const shown = widgets(`${doc.replace('‸', '')}\n\nafter‸`)
     expect(shown.filter((item) => item.widget instanceof ImageWidget)).toEqual([])
+  })
+
+  it.each(['<div>\n\n<span>\n\n![a](a.png) **bold**\n\n</div>', '<div>\n\n![a](a.png) **bold**'])(
+    'keeps the tags of %j as source and gives the Markdown inside live preview',
+    (block) => {
+      const doc = `${block}\n\nafter‸`
+      const found = widgets(doc)
+      expect(found.filter((item) => item.widget instanceof HtmlBlockWidget)).toEqual([])
+      expect(found.filter((item) => item.widget instanceof ImageWidget).map((item) => item.text)).toEqual([
+        '![a](a.png)',
+      ])
+      expect(hidden(doc).filter((text) => text === '**')).toEqual(['**', '**'])
+    },
+  )
+
+  it('ends a void element construct at the block holding its start tag’s >', () => {
+    // With its definition, `[l]` renders as a link whose `href="` ends the title value, so the hr tag ends there.
+    const hr = '<hr title="x\n\n[l]'
+    const found = widgets(`${hr}\n\n[l]: u\n\nafter‸`)
+    expect(found.map((item) => item.text)).toEqual([hr])
+    expect(found[0]?.widget).toBeInstanceOf(HtmlBlockWidget)
   })
 
   it('counts nested tags of the opening element and ends at its matching closing tag', () => {
@@ -128,18 +149,26 @@ describe('HTML block widgets', () => {
     expect(widgets(`${block}\n\nafter‸`).filter((item) => item.widget instanceof HtmlBlockWidget)).toEqual([])
   })
 
-  it.each(['<div>\n<input type="text">\n</div>', '<input type="text">', '<input type="Checkbox">', '<input>'])(
-    'keeps a construct holding an input the sanitizer drops as source: %j',
-    (block) => {
-      expect(widgets(`${block}\n\nafter‸`)).toEqual([])
-    },
-  )
+  it.each([
+    '<div>\n<input type="text">\n</div>',
+    '<input type="text">',
+    '<input type="Checkbox">',
+    '<input>',
+    '<div>\n<input type="text" type="checkbox">\n</div>',
+  ])('keeps a construct holding an input the sanitizer drops as source: %j', (block) => {
+    expect(widgets(`${block}\n\nafter‸`)).toEqual([])
+  })
 
   it('renders a construct holding a checkbox input, as written or as a task list item', () => {
     const block = '<div>\n<input type="checkbox">\n</div>'
     expect(texts(`${block}\n\n<input type="checkbox">\n\nafter‸`)).toEqual([block, '<input type="checkbox">'])
     const tasks = '<div>\n\n- [ ] task\n\n</div>'
     expect(widgets(`${tasks}\n\nafter‸`).filter((item) => item.widget instanceof HtmlBlockWidget)).toHaveLength(1)
+  })
+
+  it('reads only the first type attribute of an input, by a name in any case, as the browser does', () => {
+    const block = '<div>\n<input TYPE="checkbox" type="text">\n</div>'
+    expect(texts(`${block}\n\nafter‸`)).toEqual([block])
   })
 
   it('reads an input type with character references as the sanitizer does, decoded', () => {
@@ -155,6 +184,14 @@ describe('HTML block widgets', () => {
     ['<div>\n\n\uE002 x \uE003\n\n</div>', ''],
   ])('renders a matched construct whose rendered HTML holds private-use characters: %j', (doc, rest) => {
     expect(texts(`${doc}${rest}\n\nafter‸`)).toEqual([doc])
+  })
+
+  it('keeps as source a construct that closes an element opened before it and opens one of the same name again', () => {
+    // The outer p stays source for its comment; the div's last block closes that p and opens a new one. The div stays
+    // source by its tags alone, so the details inside it renders, as inside an unclosed one.
+    const details = '<details>\n<summary>S</summary>\n\nin\n\n</details>'
+    const doc = `<p><!-- c -->\n\n<div>\n\n${details}\n\n</div></p><p>\n\ny\n\n</p>`
+    expect(texts(`${doc}\n\nafter‸`)).toEqual([details])
   })
 
   it('checks the rendered HTML with the note’s link reference definitions, as the widget renders it', () => {
@@ -255,7 +292,7 @@ describe('HTML block widgets', () => {
     const ratio = growthRatio(
       (size) => {
         const defs = Array.from({ length: size }, (_, i) => `[k${i}]: https://example.com/${'x'.repeat(40)}/${i}`)
-        const doc = `${`${DIV}\n\n`.repeat(size)}${defs.join('\n')}`
+        const doc = `${'<div>\n\n[x]\n\n</div>\n\n'.repeat(size)}${defs.join('\n')}`
         // Equal-length keys that differ only at the end, so comparing them reads every character.
         return { size, before: htmlWidgets(parsed(`${doc}a\n`)), after: htmlWidgets(parsed(`${doc}b\n`)) }
       },
@@ -322,6 +359,17 @@ describe('HTML block widgets', () => {
     const edited = state.update({ changes: { from: state.doc.length, insert: ' more' } }).state
     expect(widgetTexts(edited).filter((text) => text.startsWith('<'))).toEqual([div, p])
     expect(freshConstructChecks()).toBe(0)
+  })
+
+  it('checks a construct again when an edit elsewhere changes the note’s link references', () => {
+    // A source no other test checks, so none comes from an earlier pass.
+    const construct = '<div>\n<b title="x\n\n[l]\n\nref\n\n</b></div>'
+    const state = parsed(`${construct}\n\n[l]: u\n\nafter`)
+    expect(widgetTexts(state).filter((text) => text.startsWith('<'))).toEqual([construct])
+    const from = construct.length + 2
+    const edited = state.update({ changes: { from, to: from + '[l]: u\n\n'.length } }).state
+    expect(widgetTexts(edited).filter((text) => text.startsWith('<'))).toEqual([])
+    expect(freshConstructChecks()).toBe(1)
   })
 })
 
@@ -401,5 +449,27 @@ describe('HTML block widget in a mounted editor', () => {
     editor.view.dispatch({ changes: { from: doc.length, insert: '\n\n[^n]: A note.' } })
     expect(mounted.parent.querySelector('.cm-lp-html-block details')).toBe(details)
     expect(details.open).toBe(true)
+  })
+
+  it('keeps an opened details widget with no reference link when a reference definition elsewhere changes', () => {
+    const doc = '<details>\n<summary>More</summary>\n\nBody\n\n</details>\n\n[r]: https://example.com'
+    const mounted = mountEditor(doc)
+    editor = mounted.editor
+    const details = mounted.parent.querySelector('.cm-lp-html-block details') as HTMLDetailsElement
+    details.open = true
+    const at = doc.indexOf('example')
+    editor.view.dispatch({ changes: { from: at, insert: 'x' } })
+    expect(mounted.parent.querySelector('.cm-lp-html-block details')).toBe(details)
+    expect(details.open).toBe(true)
+  })
+
+  it('renders a footnote reference whose definition is outside the widget as literal text', () => {
+    const mounted = mountEditor('<div>\n\nsee[^n]\n\n</div>\n\n[^n]: A note.')
+    editor = mounted.editor
+    const widget = mounted.parent.querySelector('.cm-lp-html-block') as HTMLElement
+    expect(widget.textContent).toContain('see[^n]')
+    expect(widget.querySelector('sup')).toBeNull()
+    expect(widget.querySelector('a[href^="#"]')).toBeNull()
+    expect(widget.querySelector('section.footnotes')).toBeNull()
   })
 })

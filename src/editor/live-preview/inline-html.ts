@@ -350,6 +350,18 @@ export interface KeyedDefinitions {
   referencesVersion: number
 }
 
+/**
+ * The definitions an HTML block widget gets when its source holds no `[`: markdown-it reads a reference link or image
+ * only from a `[`, so the note's definitions cannot change what it renders. Shared, with a version `noteDefinitions`
+ * never hands out, so such a widget stays equal (`HtmlBlockWidget.eq`) across every edit of the definitions and no
+ * whole-note read runs for it.
+ */
+export const NO_DEFINITIONS: KeyedDefinitions = {
+  definitions: { references: {}, footnotes: {} },
+  key: '',
+  referencesVersion: 0,
+}
+
 /** The definitions of each document as markdown-it reads them. */
 const definitionsByDoc = new WeakMap<Text, KeyedDefinitions>()
 

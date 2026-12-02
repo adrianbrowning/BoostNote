@@ -194,10 +194,12 @@ const ARROW_KEYS: Record<string, true> = { ArrowUp: true, ArrowDown: true, Arrow
 /**
  * A top-level HTML construct (`htmlConstructs`: a `<div>`, `<p>`, raw `<table>`, block `<img>`, `<details>` and the
  * other allow-listed elements) rendered with `renderMarkdownFragment` and the note's definitions (`noteDefinitions`),
- * so a reference link or image in it whose definition is elsewhere in the note renders as in the export; the widget
- * renders again when the note's link reference definitions change, and not when only its footnote definitions do (its
- * footnotes come from its own source), so an opened `<details>` stays open. A click in the widget outside a summary, or
- * an arrow key on any focused element in it, puts the cursor at the construct's start, which shows its source.
+ * so a reference link or image in it whose definition is elsewhere in the note renders as in the export. A widget whose
+ * source holds no `[` gets no definitions (`NO_DEFINITIONS`), as it can hold no reference link or image; the widget
+ * renders again when the note's link reference definitions change only when its source holds a `[`, and never when
+ * only the footnote definitions do (its footnotes come from its own source), so an opened `<details>` stays open
+ * across definition edits it cannot use. A click in the widget outside a summary, or an arrow key on any focused
+ * element in it, puts the cursor at the construct's start, which shows its source.
  * Toggling a `<details>` in it is view-only: a click on a summary, or Enter or Space on a focused one, opens or
  * closes its disclosure in the widget DOM and never edits the document or moves the cursor; a click on a summary
  * nested in another toggles only the inner one. A summary is the first `<summary>` of its `<details>`; a later one

@@ -7,7 +7,7 @@ import { isRelativeLink } from '../../shared/vault-ids.ts'
 import { editorHost, editorTheme } from '../config.ts'
 import { isInlineImage, linkDestination, renderInlineMarkdown } from '../render/inline.ts'
 import { htmlConstructs, revealedConstructs } from './html-blocks.ts'
-import { inlineHtmlSpans, noteDefinitions, revealedInlineSpans } from './inline-html.ts'
+import { inlineHtmlSpans, NO_DEFINITIONS, noteDefinitions, revealedInlineSpans } from './inline-html.ts'
 import { rangeHolding } from './ranges.ts'
 import { editorFocused, selectionTouches } from './selection.ts'
 import {
@@ -91,7 +91,8 @@ export function buildPreviewWidgets(state: EditorState): DecorationSet {
         widgetEnd = construct.to
         if (!revealedConstructAt(construct)) {
           const source = doc.sliceString(construct.from, construct.to)
-          const widget = new HtmlBlockWidget(source, host.resolveAssetUrl, noteDefinitions(state))
+          const note = source.includes('[') ? noteDefinitions(state) : NO_DEFINITIONS
+          const widget = new HtmlBlockWidget(source, host.resolveAssetUrl, note)
           decorations.push(Decoration.replace({ widget, block: true }).range(construct.from, construct.to))
         }
         return false
