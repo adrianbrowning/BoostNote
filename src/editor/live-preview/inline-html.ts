@@ -425,9 +425,12 @@ const usedByNote = new WeakMap<KeyedDefinitions, Map<string, KeyedDefinitions>>(
  * definition the source can use changes. markdown-it looks a reference up by a label written between brackets,
  * normalized (`normalizeReference`), and a definition's label holds no unescaped bracket; so the candidates come from
  * the texts between each unescaped `[` and the next unescaped `]` with no unescaped `[` between them, as markdown-it's
- * link rule reads them (`lookedUpLabels`): none for the text of an inline link (`[docs](./docs.md)`), the second label
- * of a full reference link (`[text][label]`, and the text too when that label runs past the line or a `|`), and the
- * text itself otherwise (a shortcut or collapsed reference, an inline link whose `(…)` markdown-it does not read).
+ * link rule reads them (`lookedUpLabels`): none for the text of an inline link (`[docs](./docs.md)`, also when its
+ * `(…)` runs over lines of the paragraph), the second label of a full reference link (`[text][label]`, and the text
+ * too when that label runs past where the inline text may end), and the text itself otherwise (a shortcut or
+ * collapsed reference, an inline link whose `(…)` markdown-it does not read). An inline link read ends, as far as
+ * the source alone tells, at the last line that surely continues the paragraph (`paragraphEnd`), or, on a line
+ * holding a `|` (a table row), at the line end or the next `|`.
  * That is a superset of the labels markdown-it looks up (one in a
  * code span, a footnote label `^1`, a task box ` `). A source with no `[`, or whose candidates match no definition,
  * gets `NO_DEFINITIONS` with no whole-note read for the first. One pass over `source`; kept per note and source, so
@@ -447,17 +450,27 @@ export function usedDefinitions(state: EditorState, source: string): KeyedDefini
     const references: NoteDefinitions['references'] = {}
     let found = false
     let open = -1
-    /** The end of the line and the next `|` at or after the scan position: an inline link read ends before both. */
+    /** The end of the line at or after the scan position, and whether that line holds a `|` (`row`). */
     let lineEnd = -1
+    let row = false
+    /** The next `|` at or after the scan position's line start, or after the scan position on a row. */
     let pipe = -1
+    /** Where an inline link read from the scan position's paragraph ends (`paragraphEnd`). */
+    let inlineEnd = -1
     for (let at = 0; at < source.length; at++) {
       const char = source.charAt(at)
       if (char === '\\') at++
       else if (char === '[') open = at
       else if (char === ']' && open !== -1) {
-        if (lineEnd < at) lineEnd = indexOrEnd(source, '\n', at)
-        if (pipe < at) pipe = indexOrEnd(source, '|', at)
-        const written = lookedUpLabels(source, open, at, Math.min(lineEnd, pipe))
+        if (lineEnd < at) {
+          const lineStart = source.lastIndexOf('\n', at) + 1
+          lineEnd = indexOrEnd(source, '\n', at)
+          if (pipe < lineStart) pipe = indexOrEnd(source, '|', lineStart)
+          row = pipe < lineEnd
+          if (!row && inlineEnd < at) inlineEnd = paragraphEnd(source, lineEnd)
+        }
+        if (row && pipe < at) pipe = indexOrEnd(source, '|', at)
+        const written = lookedUpLabels(source, open, at, row ? Math.min(lineEnd, pipe) : inlineEnd)
         open = -1
         for (const label of written.map(normalizeReference)) {
           const definition = Object.hasOwn(all, label) ? all[label] : undefined
@@ -478,6 +491,28 @@ export function usedDefinitions(state: EditorState, source: string): KeyedDefini
 function indexOrEnd(text: string, needle: string, from: number): number {
   const index = text.indexOf(needle, from)
   return index === -1 ? text.length : index
+}
+
+/**
+ * A line that surely continues a paragraph in markdown-it: it starts, after spaces, with a letter or a character no
+ * block that may interrupt a paragraph starts with (unlike `#`, `>`, a list marker, a fence, `<`, `$` or `[^`), and
+ * holds no `|`, which may start a table.
+ */
+const CONTINUATION_LINE = /^[ \t]*[\p{L}./"'()][^|]*$/u
+
+/**
+ * The end of the last line of `source`'s paragraph whose line ends at `lineEnd`, as far as the source alone tells:
+ * the end of the last line of the run of `CONTINUATION_LINE`s after it, or `lineEnd` itself. It is never past
+ * markdown-it's end of the paragraph's inline text, which a blank line or an interrupting block ends.
+ */
+function paragraphEnd(source: string, lineEnd: number): number {
+  let end = lineEnd
+  while (end < source.length) {
+    const next = indexOrEnd(source, '\n', end + 1)
+    if (!CONTINUATION_LINE.test(source.slice(end + 1, next))) break
+    end = next
+  }
+  return end
 }
 
 /**

@@ -643,20 +643,24 @@ describe('HTML block widget in a mounted editor', () => {
     },
   )
 
-  it.each(['see [docs](./docs.md)', 'see [docs](<./a b.md> "Title")', 'see [docs][r]'])(
-    'keeps an opened details widget holding %j when a definition labelled as its link text changes',
-    (body) => {
-      const doc = `<details>\n<summary>More</summary>\n\n${body}\n\n</details>\n\n[r]: https://r.dev\n[docs]: https://example.com`
-      const mounted = mountEditor(doc)
-      editor = mounted.editor
-      const details = mounted.parent.querySelector('.cm-lp-html-block details') as HTMLDetailsElement
-      details.open = true
-      const at = doc.indexOf('example')
-      editor.view.dispatch({ changes: { from: at, insert: 'x' } })
-      expect(mounted.parent.querySelector('.cm-lp-html-block details')).toBe(details)
-      expect(details.open).toBe(true)
-    },
-  )
+  it.each([
+    'see [docs](./docs.md)',
+    'see [docs](<./a b.md> "Title")',
+    'see [docs][r]',
+    'see [docs](\n./docs.md)',
+    'see [docs](./docs.md\n"T")',
+    '- see [docs](\n  ./docs.md)',
+  ])('keeps an opened details widget holding %j when a definition labelled as its link text changes', (body) => {
+    const doc = `<details>\n<summary>More</summary>\n\n${body}\n\n</details>\n\n[r]: https://r.dev\n[docs]: https://example.com`
+    const mounted = mountEditor(doc)
+    editor = mounted.editor
+    const details = mounted.parent.querySelector('.cm-lp-html-block details') as HTMLDetailsElement
+    details.open = true
+    const at = doc.indexOf('example')
+    editor.view.dispatch({ changes: { from: at, insert: 'x' } })
+    expect(mounted.parent.querySelector('.cm-lp-html-block details')).toBe(details)
+    expect(details.open).toBe(true)
+  })
 
   it.each([
     'see [docs]',
@@ -665,6 +669,10 @@ describe('HTML block widget in a mounted editor', () => {
     'see [text][docs](./a.md)',
     'see [docs][\n\nr]',
     '| a |\n| - |\n| [docs][ | r] |',
+    'see [docs](x "a\n# b")',
+    'see [docs](x "a\n> b")',
+    'see [docs](x "a\n\nb")',
+    'see [docs](x "a\n| b") |\n| - |',
   ])('renders a details widget holding %j again when the definition it looks up changes', (body) => {
     const doc = `<details>\n<summary>More</summary>\n\n${body}\n\n</details>\n\n[docs]: https://example.com`
     const mounted = mountEditor(doc)
