@@ -116,7 +116,8 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  *   other text with `<`, `>` and `"` blanked, as markdown-it escapes them; code (`TEXT_NODES`) is text. So a
  *   comment, raw-text element, attribute value or tag left open in one block runs on until that text ends it,
  *   except that an HTML block met while no top-level element of the scanned name is open starts the scan afresh,
- *   as the widget renders a construct starting there alone.
+ *   as the widget renders a construct starting there alone; a tag left open there is cut, and counts as a tag that
+ *   the text ends inside (**Inner tags**).
  * - **Tags.** A start or end tag of the scanned name in any case, read as the browser's tokenizer reads tags,
  *   never inside comments, bogus comments, attribute values or raw text (see `scanTags`). The raw-text elements
  *   are style, textarea, title, xmp, iframe, noembed and noframes (`RAW_TEXT`, up to an end tag of the same
@@ -136,8 +137,8 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  * - **Inner tags.** A construct stays source when it holds markup that the browser drops
  *   with its text: an HTML comment (`<!-- -->`), a bogus comment (a processing instruction `<?…>`, a declaration
  *   `<!…>`, a CDATA section `<![CDATA[…]]>`, `</` before a character other than a letter or `>`), `</>` or a tag that
- *   the text ends inside; a tag off the allow-list (`<script>`, `<style>`, `<blink>`); an `input` the sanitizer drops
- *   (`dropsInput`: any but a checkbox); or an unmatched tag: a start
+ *   the text ends inside (or that a later HTML block cuts); a tag off the allow-list (`<script>`, `<style>`,
+ *   `<blink>`); an `input` the sanitizer drops (`dropsInput`: any but a checkbox); or an unmatched tag: a start
  *   tag of a non-void element with no end tag of its name in nesting order, an end tag with no start tag, or an end
  *   tag of a void element. Every such piece of markup and tag the scan reads in it counts (the stand-in `<block>`
  *   tags do not), in any block and scope. The scan reads only the markup lezer reads as HTML; markup in text that
@@ -505,8 +506,8 @@ interface FoundConstruct extends HtmlConstruct {
 /**
  * A start or end tag that `scanTags` read: where it starts in the HTML scanned and its name in lower case. Markup that
  * the browser drops with its text (`scanTags`'s `onDropped`: a comment, a bogus comment such as `<?…>`, `</>` or a tag
- * the text ends inside) is read as a tag with an empty name, which is off the allow-list, so a construct holding one
- * stays source.
+ * the text ends inside, or that a later HTML block cuts) is read as a tag with an empty name, which is off the
+ * allow-list, so a construct holding one stays source.
  */
 interface ReadTag {
   start: number
@@ -753,10 +754,10 @@ function readsDefinition(state: EditorState, node: SyntaxNodeRef, read: (from: n
  * one), bogus comments up to the first `>`, attribute values (quoted only right after `=`), and the content of
  * raw-text elements up to an end tag of the same name (script with its escaped and double-escaped states; plaintext
  * runs to the end). A tag name runs to a space, `/` or `>`. When a skip would run past an offset of `restarts`
- * (ascending) and `mayRestart()` holds, scanning starts afresh at that offset instead (a tag cut there is no tag and
- * is not reported); the skip then scans no further than that offset, so each character is scanned a bounded number
- * of times. `jump`, when given, gets each offset the scan would go on from and returns where it goes on instead (that
- * offset or a later one).
+ * (ascending) and `mayRestart()` holds, scanning starts afresh at that offset instead (a tag cut there is no tag, and
+ * `onDropped` gets its start, as the text before that offset ends inside it); the skip then scans no further than that
+ * offset, so each character is scanned a bounded number of times. `jump`, when given, gets each offset the scan would
+ * go on from and returns where it goes on instead (that offset or a later one).
  */
 function scanTags(
   html: string,
@@ -801,11 +802,11 @@ function scanTags(
           const name = html.slice(nameFrom, nameTo).toLowerCase()
           onTag(at, end, name, closing)
           resume = closing ? end : rawTextEnd(html, name, end, limitAfter(at))
-        } else if (limit < html.length) {
-          resume = limit
         } else {
+          // A tag cut at a restart is no tag, and the text before the restart ends inside it.
           onDropped(at)
-          return
+          if (limit === html.length) return
+          resume = limit
         }
       }
     }

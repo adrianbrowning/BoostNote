@@ -220,6 +220,16 @@ describe('HTML block widgets', () => {
   })
 
   it.each([
+    '<details>\n<summary>S</summary>\n\nbody\n\n</details>\n<b title="x',
+    '<div>\n\nText\n\n</div>\n<b title="x',
+    '<img src="a.png">\n<img src="b.png" alt="x',
+  ])('keeps as source a construct whose block ends inside a tag cut at a later HTML block: %j', (block) => {
+    const doc = `${block}\n\n<p>after</p>\n\nend‸`
+    const covered = widgets(doc).filter((item) => item.widget instanceof HtmlBlockWidget && item.text.includes(block))
+    expect(covered).toEqual([])
+  })
+
+  it.each([
     '<div>\n\nText <!doctype hidden words> more\n\n</div>',
     '<details>\n<summary>S</summary>\n\nText <!doctype hidden words> more\n\n</details>',
     '<div>\n\nText ~a<!--x-->b~ more\n\n</div>',
