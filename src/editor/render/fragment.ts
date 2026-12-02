@@ -197,6 +197,30 @@ export function readDefinitions(note: string): NoteDefinitions {
 export const normalizeReference: (label: string) => string = linkified.utils.normalizeReference
 
 /**
+ * Whether markdown-it's link rule reads the `(` at `from` of `source`, right after a link text's `]`, as an inline
+ * link that ends before `max`: an optional destination it accepts, an optional title, then `)`. Such a link looks no
+ * reference definition up; otherwise the rule falls back to a reference by the link text.
+ */
+export function readsInlineLink(source: string, from: number, max: number): boolean {
+  const skipSpace = (at: number) => {
+    let pos = at
+    while (pos < max && ' \t\n'.includes(source.charAt(pos))) pos++
+    return pos
+  }
+  let pos = skipSpace(from + 1)
+  if (pos >= max) return false
+  const destination = linkified.helpers.parseLinkDestination(source, pos, max)
+  if (destination.ok) {
+    if (linkified.validateLink(linkified.normalizeLink(destination.str))) pos = destination.pos
+    const start = pos
+    pos = skipSpace(pos)
+    const title = linkified.helpers.parseLinkTitle(source, pos, max)
+    if (pos < max && start !== pos && title.ok) pos = skipSpace(title.pos)
+  }
+  return pos < max && source.charAt(pos) === ')'
+}
+
+/**
  * markdown-it's inline tokens for `source` (the inline text of a paragraph or heading, or a part of it), read with
  * the note's `definitions` (unset, none) and linkify on or off (`linkify`, as `renderMarkdownFragment` takes it).
  * Each top-level `html_inline` token holds its offset in `source` in `meta.from`; one in an image label (in an image

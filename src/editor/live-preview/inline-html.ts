@@ -4,7 +4,13 @@ import type { SyntaxNode, SyntaxNodeRef } from '@lezer/common'
 import type { Token } from 'markdown-it'
 
 import { HTML_POLICY } from '../../shared/html-policy.ts'
-import { type NoteDefinitions, normalizeReference, readDefinitions, readInline } from '../render/fragment.ts'
+import {
+  type NoteDefinitions,
+  normalizeReference,
+  readDefinitions,
+  readInline,
+  readsInlineLink,
+} from '../render/fragment.ts'
 import { perState, perTree } from './memo.ts'
 import { selectionTouches } from './selection.ts'
 
@@ -404,11 +410,14 @@ const usedByNote = new WeakMap<KeyedDefinitions, Map<string, KeyedDefinitions>>(
  * The link reference definitions of the note (`noteDefinitions`) that `source`, an HTML construct, can look up, keyed
  * by their labels and destinations, so an HTML block widget and its check (`htmlConstructs`) render again only when a
  * definition the source can use changes. markdown-it looks a reference up by a label written between brackets,
- * normalized (`normalizeReference`), and a definition's label holds no unescaped bracket; so the candidates are the
- * texts between each unescaped `[` and the next unescaped `]` with no unescaped `[` between them, a superset of the
- * labels markdown-it looks up (one in a code span, a footnote label `^1`, a task box ` `). A source with no `[`, or
- * whose candidates match no definition, gets `NO_DEFINITIONS` with no whole-note read for the first. One pass over
- * `source`; kept per note and source, so the widgets and the check of one pass share it.
+ * normalized (`normalizeReference`), and a definition's label holds no unescaped bracket; so the candidates come from
+ * the texts between each unescaped `[` and the next unescaped `]` with no unescaped `[` between them, as markdown-it's
+ * link rule reads them (`lookedUpLabel`): none for the text of an inline link (`[docs](./docs.md)`), the second label
+ * of a full reference link (`[text][label]`), and the text itself otherwise (a shortcut or collapsed reference, an
+ * inline link whose `(…)` markdown-it does not read). That is a superset of the labels markdown-it looks up (one in a
+ * code span, a footnote label `^1`, a task box ` `). A source with no `[`, or whose candidates match no definition,
+ * gets `NO_DEFINITIONS` with no whole-note read for the first. One pass over `source`; kept per note and source, so
+ * the widgets and the check of one pass share it.
  */
 export function usedDefinitions(state: EditorState, source: string): KeyedDefinitions {
   if (!source.includes('[')) return NO_DEFINITIONS
@@ -424,13 +433,20 @@ export function usedDefinitions(state: EditorState, source: string): KeyedDefini
     const references: NoteDefinitions['references'] = {}
     let found = false
     let open = -1
+    /** The end of the line and the next `|` at or after the scan position: an inline link read ends before both. */
+    let lineEnd = -1
+    let pipe = -1
     for (let at = 0; at < source.length; at++) {
       const char = source.charAt(at)
       if (char === '\\') at++
       else if (char === '[') open = at
       else if (char === ']' && open !== -1) {
-        const label = normalizeReference(source.slice(open + 1, at))
+        if (lineEnd < at) lineEnd = indexOrEnd(source, '\n', at)
+        if (pipe < at) pipe = indexOrEnd(source, '|', at)
+        const written = lookedUpLabel(source, open, at, Math.min(lineEnd, pipe))
         open = -1
+        if (written === undefined) continue
+        const label = normalizeReference(written)
         const definition = Object.hasOwn(all, label) ? all[label] : undefined
         if (definition) {
           references[label] = definition
@@ -442,6 +458,36 @@ export function usedDefinitions(state: EditorState, source: string): KeyedDefini
     used.set(source, result)
   }
   return result
+}
+
+/** The offset of the first `needle` in `text` at or after `from`, or the text's length. */
+function indexOrEnd(text: string, needle: string, from: number): number {
+  const index = text.indexOf(needle, from)
+  return index === -1 ? text.length : index
+}
+
+/**
+ * The label, as written, that markdown-it's link rule may look up for the link text from `open` to `close` (its `[`
+ * and `]`) of `source`, or undefined for none, reading an inline link no further than `max`. None when the `(` after
+ * it starts an inline link (`readsInlineLink`); the second label when `[label]` (not empty, with no unescaped `[`)
+ * follows it, as in `[text][label]`; otherwise the text, as for `[label]`, `[label][]` or an inline link whose `(…)`
+ * it does not read. A `max` before markdown-it's end of the inline text only counts more links as not inline.
+ */
+function lookedUpLabel(source: string, open: number, close: number, max: number): string | undefined {
+  const next = source.charAt(close + 1)
+  if (next === '(' && readsInlineLink(source, close + 1, max)) return undefined
+  if (next === '[') {
+    for (let at = close + 2; at < source.length; at++) {
+      const char = source.charAt(at)
+      if (char === '\\') at++
+      else if (char === '[') break
+      else if (char === ']') {
+        if (at > close + 2) return source.slice(close + 2, at)
+        break
+      }
+    }
+  }
+  return source.slice(open + 1, close)
 }
 
 /**
