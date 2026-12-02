@@ -72,7 +72,10 @@ const HTML_SCOPES: Record<string, 'element' | 'table'> = {
   Table: 'table',
 }
 
-/** Tags whose element a construct may open. A Set, as the key is a tag name from note text. */
+/**
+ * The shared allow-list (`HTML_POLICY.allowedTags`): the tags whose element a construct may open, and the only tags a
+ * checked construct may hold (`matchedTagRanges`). A Set, as the key is a tag name from note text.
+ */
 const OPENER_TAGS = new Set(HTML_POLICY.allowedTags)
 
 /** A top-level HTML construct: its full lines, from its opening block's first line start to its last line end. */
@@ -96,8 +99,9 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  * or several), to the block holding its start tag's `>`. The rules, all that the scan follows; a note outside them
  * may show as source where the browser would render a widget, which is safe:
  *
- * - **Elements.** Each element name that starts an HTML block is scanned on its own, by the rules below for the
- *   tags of that name only; tags of other names never count. Of the constructs of all names, one inside or
+ * - **Elements.** Each element name that starts an HTML block is scanned on its own: only tags of that name open,
+ *   close and bound its constructs by the rules below, while the **Inner tags** check reads tags of every name. Of
+ *   the constructs of all names, one inside or
  *   overlapping an earlier one that renders is left out, so a `<details>` construct inside a rendered `<div>` one
  *   is part of the div's widget. An HTML block whose first tag is off the allow-list (`<script>`, `<style>`,
  *   `<iframe>`), whose first tag is `<col>` (outside a table the browser's fragment parser drops every
@@ -153,10 +157,11 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  * holds only matched tags (`matchedTagRanges`), once binary searches find its first and last tags. The constructs
  * whose rendered HTML is checked do not overlap, so the renders and their scans together read each part of the note
  * at most once; each render reads the note's link reference definitions through a layer over them, not a copy
- * (`fragmentHtml`), so the definitions add no time per render. A construct source checked by the pass before with
- * equal link references is not rendered again (`lastChecks`). The result depends only on the document and its syntax
- * tree, so it is kept per tree (`perTree`): a selection-only transaction, or a second caller for the same state, gets
- * it without a new scan.
+ * (`fragmentHtml`), so the definitions add no time per render. A construct source checked by the pass before under
+ * the same references version (`KeyedDefinitions.referencesVersion`, kept while the references equal those of the
+ * document `noteDefinitions` read last) is not rendered again (`lastChecks`). The result depends only on the document
+ * and its syntax tree, so it is kept per tree (`perTree`): a selection-only transaction, or a second caller for the
+ * same state, gets it without a new scan.
  */
 export const htmlConstructs: (state: EditorState) => readonly HtmlConstruct[] = perTree((state) => {
   const standIn = standInHtml(state)
@@ -200,10 +205,11 @@ export const htmlConstructs: (state: EditorState) => readonly HtmlConstruct[] = 
 })
 
 /**
- * The checks of the last `htmlConstructs` pass by construct source (`dropsText` of its rendered HTML), with the key of
- * the link reference definitions they rendered with. A check depends on those two alone (the widget renders its
- * footnotes from its own source), so a pass takes it from here when the pass before checked the same source with equal
- * references, and an edit outside every construct renders none of them again. A pass keeps only its own checks.
+ * The checks of the last `htmlConstructs` pass by construct source (`dropsText` of its rendered HTML), with the
+ * references version (`KeyedDefinitions.referencesVersion`) of the link reference definitions they rendered with. A
+ * check depends on those two alone (the widget renders its footnotes from its own source), so a pass takes it from
+ * here when the pass before checked the same source under the same references version, and an edit outside every
+ * construct renders none of them again. A pass keeps only its own checks.
  */
 let lastChecks: { key: number | undefined; checks: Map<string, boolean> } = { key: undefined, checks: new Map() }
 
