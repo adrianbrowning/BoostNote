@@ -139,6 +139,15 @@ describe('HTML block widgets', () => {
     expect(widgets(`${tasks}\n\nafter‸`).filter((item) => item.widget instanceof HtmlBlockWidget)).toHaveLength(1)
   })
 
+  it.each([
+    ['<div>\n\n[l](u "&#xE002;")\n\n</div>', ''],
+    ['<div>\n\n&#xE003; and &#xE002; x\n\n</div>', ''],
+    ['<div>\n\n[l]\n\n</div>', '\n\n[l]: u "&#xE002;"'],
+    ['<div>\n\n\uE002 x \uE003\n\n</div>', ''],
+  ])('renders a matched construct whose rendered HTML holds private-use characters: %j', (doc, rest) => {
+    expect(texts(`${doc}${rest}\n\nafter‸`)).toEqual([doc])
+  })
+
   it('checks the rendered HTML with the note’s link reference definitions, as the widget renders it', () => {
     // With its definition, `[l]` renders as a link whose `href="` ends the title value, so the `</b></div>` are tags.
     const doc = '<div>\n<b title="x\n\n[l]\n\n</b></div>'

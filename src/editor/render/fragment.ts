@@ -29,22 +29,31 @@ export interface FragmentOptions {
 interface FragmentEnv extends Env {
   /** TeX of each math slot and whether it is display math, rendered with KaTeX after sanitising. */
   math: { tex: string; display: boolean }[]
-  /** Random per render, so a note cannot forge a slot token. */
+  /** Random per render, so a note cannot forge a slot token or a note HTML mark. */
   nonce: string
-  /** Wraps the HTML of each `html_block` and `html_inline` token in `NOTE_HTML_START` and `NOTE_HTML_END` (`fragmentHtml`). */
+  /** Wraps the HTML of each `html_block` and `html_inline` token in note HTML marks (`fragmentHtml`). */
   marks?: boolean
 }
 
-/** Around the note's own HTML in a render that `fragmentHtml` marks: private-use characters, none of `<`, `>` or a quote. */
+/**
+ * Around the note's own HTML in a render that `fragmentHtml` marks: `\uE002` and `\uE003` (private-use characters,
+ * none of `<`, `>` or a quote), each followed by the render's nonce, so no note text, entity or definition can forge
+ * one.
+ */
 const NOTE_HTML_START = '\uE002'
 const NOTE_HTML_END = '\uE003'
-/** Either mark; `fragmentHtml` replaces one in the note with `\uE004`, another private-use character. */
-const NOTE_HTML_MARK = /[\uE002\uE003]/g
+
+/** Six random bytes as hex, for one render (`FragmentEnv.nonce`). */
+function randomNonce(): string {
+  return [...crypto.getRandomValues(new Uint8Array(6))].map((b) => b.toString(16).padStart(2, '0')).join('')
+}
 
 /** An `html_block` or `html_inline` token's HTML as markdown-it writes it, marked when `env` asks for it. */
 function noteHtml(tokens: Token[], index: number, _options: unknown, env?: Env): string {
   const content = tokens[index]?.content ?? ''
-  return (env as FragmentEnv | undefined)?.marks ? `${NOTE_HTML_START}${content}${NOTE_HTML_END}` : content
+  const fragmentEnv = env as FragmentEnv | undefined
+  if (!fragmentEnv?.marks) return content
+  return `${NOTE_HTML_START}${fragmentEnv.nonce}${content}${NOTE_HTML_END}${fragmentEnv.nonce}`
 }
 
 function slot(env: FragmentEnv, tex: string, display: boolean): string {
@@ -110,7 +119,7 @@ const unlinkified = createFragmentMarkdownIt(false)
  * with linkify off, as markdown-it renders text inside a link.
  */
 export function renderMarkdownFragment(source: string, options: FragmentOptions): DocumentFragment {
-  const nonce = [...crypto.getRandomValues(new Uint8Array(6))].map((b) => b.toString(16).padStart(2, '0')).join('')
+  const nonce = randomNonce()
   const env: FragmentEnv = { math: [], nonce }
   const html = markdownHtml(source, options, env)
   const fragment = sanitizeHtmlFragment(html, { image: options.resolveAssetUrl, idPrefix: options.idPrefix })
@@ -131,16 +140,17 @@ export interface FragmentHtml {
 /**
  * The HTML that `renderMarkdownFragment` sanitizes for `source` with these options, before sanitising: markdown-it's
  * output with each math formula as a slot token, which holds no `<`, `>` or quote, and where the note's own HTML is in
- * it. The marks it renders with to find that HTML are taken out again, so `html` is the widget's HTML, except that a
- * `\uE002` or `\uE003` of `source` reads as `\uE004`, another character with no meaning in Markdown or HTML.
+ * it. The marks it renders with to find that HTML carry a per-render nonce and are taken out again, so `html` is the
+ * widget's HTML.
  */
 export function fragmentHtml(
   source: string,
   options: Pick<FragmentOptions, 'definitions' | 'inline' | 'linkify'>,
 ): FragmentHtml {
-  const marked = markdownHtml(source.replace(NOTE_HTML_MARK, '\uE004'), options, { math: [], nonce: '', marks: true })
+  const nonce = randomNonce()
+  const marked = markdownHtml(source, options, { math: [], nonce, marks: true })
   // The marks alternate, as no note HTML renders inside another: odd pieces are the note's HTML.
-  const pieces = marked.split(NOTE_HTML_MARK)
+  const pieces = marked.split(new RegExp(`[${NOTE_HTML_START}${NOTE_HTML_END}]${nonce}`))
   const noteHtml: number[] = []
   let length = 0
   pieces.forEach((piece, index) => {
