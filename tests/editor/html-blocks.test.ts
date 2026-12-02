@@ -361,6 +361,19 @@ describe('HTML block widgets', () => {
     expect(freshConstructChecks()).toBe(0)
   })
 
+  it('reuses the check of a construct with no [ when an edit changes the note’s link references', () => {
+    // A source no other test checks, so none comes from an earlier pass.
+    const construct = '<div>\n\nno references here\n\n</div>'
+    const doc = `${construct}\n\n[l]: https://example.com\n\nafter`
+    const state = parsed(doc)
+    expect(widgetTexts(state).filter((text) => text.startsWith('<'))).toEqual([construct])
+    expect(freshConstructChecks()).toBe(1)
+    const at = doc.indexOf('example')
+    const edited = state.update({ changes: { from: at, insert: 'x' } }).state
+    expect(widgetTexts(edited).filter((text) => text.startsWith('<'))).toEqual([construct])
+    expect(freshConstructChecks()).toBe(0)
+  })
+
   it('checks a construct again when an edit elsewhere changes the note’s link references', () => {
     // A source no other test checks, so none comes from an earlier pass.
     const construct = '<div>\n<b title="x\n\n[l]\n\nref\n\n</b></div>'

@@ -143,7 +143,8 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  * - **Rendered HTML.** The stand-in cannot tell every quote markdown-it writes (a linkified URL, a footnote
  *   reference, an aligned table cell; none for inline math), so an attribute value left open across blocks may end
  *   elsewhere in the widget's HTML. So a construct that would render by the rules above, other than a `<details>`
- *   one, is also rendered as its widget renders it (`fragmentHtml`, with the note's link reference definitions), and
+ *   one, is also rendered as its widget renders it (`fragmentHtml`, with the note's link reference definitions, read
+ *   only for a source holding a `[`, as no other can hold a reference link or image), and
  *   stays source when that HTML, read as the browser reads it, holds markup that the browser drops with its text, a
  *   tag off the allow-list, an `input` the sanitizer drops (one whose `type` is not `checkbox`), or a note tag left
  *   unmatched by the rules of the inner tags above (`dropsText`). A matched construct whose HTML holds none of these
@@ -187,13 +188,16 @@ export const htmlConstructs: (state: EditorState) => readonly HtmlConstruct[] = 
     if (!construct?.renders || construct.from < claimed) continue
     claimed = construct.to
     if (construct.checked) {
-      note ??= noteDefinitions(state)
       const source = state.sliceDoc(construct.from, construct.to)
+      // A source with no `[` holds no reference link or image: the definitions cannot change its check.
+      const references = source.includes('[')
+      if (references) note ??= noteDefinitions(state)
       let drops =
-        checks.get(source) ?? (lastChecks.key === note.referencesVersion ? lastChecks.checks.get(source) : undefined)
+        checks.get(source) ??
+        (!references || lastChecks.key === note?.referencesVersion ? lastChecks.checks.get(source) : undefined)
       if (drops === undefined) {
         freshChecks++
-        drops = dropsText(fragmentHtml(source, { definitions: note.definitions }))
+        drops = dropsText(fragmentHtml(source, { definitions: references ? note?.definitions : undefined }))
       }
       checks.set(source, drops)
       if (drops) continue
@@ -208,8 +212,9 @@ export const htmlConstructs: (state: EditorState) => readonly HtmlConstruct[] = 
  * The checks of the last `htmlConstructs` pass by construct source (`dropsText` of its rendered HTML), with the
  * references version (`KeyedDefinitions.referencesVersion`) of the link reference definitions they rendered with. A
  * check depends on those two alone (the widget renders its footnotes from its own source), so a pass takes it from
- * here when the pass before checked the same source under the same references version, and an edit outside every
- * construct renders none of them again. A pass keeps only its own checks.
+ * here when the pass before checked the same source under the same references version, or checked a source with no
+ * `[` (which renders alike under any definitions), and an edit outside every construct renders none of them again. A
+ * pass keeps only its own checks.
  */
 let lastChecks: { key: number | undefined; checks: Map<string, boolean> } = { key: undefined, checks: new Map() }
 
