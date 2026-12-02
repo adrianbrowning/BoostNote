@@ -5,7 +5,6 @@ import type { Token } from 'markdown-it'
 
 import { HTML_POLICY } from '../../shared/html-policy.ts'
 import { type NoteDefinitions, readDefinitions, readInline } from '../render/fragment.ts'
-import { VOID_ELEMENTS } from './html-blocks.ts'
 import { perState, perTree } from './memo.ts'
 import { selectionTouches } from './selection.ts'
 
@@ -116,6 +115,22 @@ const PHRASING_TAGS = [
   'var',
   'wbr',
 ]
+/** HTML's void elements, which have no end tag. A Set, as the key is a tag name from note text. */
+export const VOID_ELEMENTS: ReadonlySet<string> = new Set([
+  'area',
+  'base',
+  'br',
+  'col',
+  'embed',
+  'hr',
+  'img',
+  'input',
+  'link',
+  'meta',
+  'source',
+  'track',
+  'wbr',
+])
 /** Tags that an inline span may open: allow-listed phrasing tags. A Set, as the key is a tag name from note text. */
 const INLINE_TAGS = new Set(PHRASING_TAGS.filter((tag) => HTML_POLICY.allowedTags.includes(tag)))
 /** HTML's void elements (`VOID_ELEMENTS`) among `INLINE_TAGS`, each a span on its own. */

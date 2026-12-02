@@ -3,6 +3,8 @@ import type { EditorState } from '@codemirror/state'
 import type { SyntaxNodeRef } from '@lezer/common'
 
 import { HTML_POLICY } from '../../shared/html-policy.ts'
+import { fragmentHtml } from '../render/fragment.ts'
+import { type KeyedDefinitions, noteDefinitions, VOID_ELEMENTS } from './inline-html.ts'
 import { perState, perTree } from './memo.ts'
 import { selectionTouches } from './selection.ts'
 
@@ -70,22 +72,6 @@ const HTML_SCOPES: Record<string, 'element' | 'table'> = {
 
 /** Tags whose element a construct may open. A Set, as the key is a tag name from note text. */
 const OPENER_TAGS = new Set(HTML_POLICY.allowedTags)
-/** HTML's void elements, which have no end tag. A Set, as the key is a tag name from note text. */
-export const VOID_ELEMENTS: ReadonlySet<string> = new Set([
-  'area',
-  'base',
-  'br',
-  'col',
-  'embed',
-  'hr',
-  'img',
-  'input',
-  'link',
-  'meta',
-  'source',
-  'track',
-  'wbr',
-])
 
 /** A top-level HTML construct: its full lines, from its opening block's first line start to its last line end. */
 export interface HtmlConstruct {
@@ -140,21 +126,30 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  *   it opens ends at the block holding its start tag's `>`.
  * - **Inner tags.** A construct of any element but `details` stays source when it holds markup that the browser drops
  *   with its text: an HTML comment (`<!-- -->`), a bogus comment (a processing instruction `<?…>`, a declaration
- *   `<!…>`, a CDATA section `<![CDATA[…]]>`, `</` before a character other than a letter or `>`) or `</>`; a tag off
- *   the allow-list (`<script>`, `<style>`, `<blink>`); or an unmatched tag: a start tag of a non-void element with no
- *   end tag of its name in nesting order, an end tag with no start tag, or an end tag of a void element. Every such
- *   piece of markup and tag the scan reads in it counts (the stand-in `<block>` tags do not), in any block and scope.
- *   A construct that stays source shows its own tags as source, and the constructs inside it render by these rules,
- *   as inside an unclosed one. The inner tags and comments of a `<details>` construct are not checked: it renders by
- *   the rules above alone.
+ *   `<!…>`, a CDATA section `<![CDATA[…]]>`, `</` before a character other than a letter or `>`), `</>` or a tag that
+ *   the text ends inside; a tag off the allow-list (`<script>`, `<style>`, `<blink>`); or an unmatched tag: a start
+ *   tag of a non-void element with no end tag of its name in nesting order, an end tag with no start tag, or an end
+ *   tag of a void element. Every such piece of markup and tag the scan reads in it counts (the stand-in `<block>`
+ *   tags do not), in any block and scope. A construct that stays source shows its own tags as source, and the
+ *   constructs inside it render by these rules, as inside an unclosed one. The inner tags and comments of a
+ *   `<details>` construct are not checked: it renders by the rules above alone.
+ * - **Rendered HTML.** The stand-in cannot tell every quote markdown-it writes (a linkified URL, a footnote
+ *   reference, an aligned table cell; none for inline math), so an attribute value left open across blocks may end
+ *   elsewhere in the widget's HTML. So a construct that would render by the rules above, other than a `<details>`
+ *   one, is also rendered as its widget renders it (`fragmentHtml`, with the note's link reference definitions), and
+ *   stays source when that HTML, read as the browser reads it, holds markup that the browser drops with its text or
+ *   a tag off the allow-list (`dropsText`). A matched construct whose HTML holds neither renders, such as
+ *   `<p>\n<b title="x` … `## Head` … `</b></p>`. The constructs inside one kept source this way stay source with it.
  *
  * Every pass takes time linear in the note length, plus a binary search per construct (O(n log n) at worst): one
  * iterative walk of the syntax tree builds the stand-in HTML (`standInHtml`), and one scan per element name that
  * starts an HTML block (at most the allow-list's length) reads its tags (`elementConstructs`), pushing and popping
  * each open element once; one pass over the tags read in each scan then tells in constant time whether a construct
- * holds only matched tags (`matchedTagRanges`), once binary searches find its first and last tags. The result
- * depends only on the document and its syntax tree, so it is kept per tree (`perTree`): a selection-only
- * transaction, or a second caller for the same state, gets it without a new scan.
+ * holds only matched tags (`matchedTagRanges`), once binary searches find its first and last tags. The constructs
+ * whose rendered HTML is checked do not overlap, so the renders and their scans together read each part of the note
+ * at most once, and a construct source checked by the pass before with equal link references is not rendered again
+ * (`lastChecks`). The result depends only on the document and its syntax tree, so it is kept per tree (`perTree`): a
+ * selection-only transaction, or a second caller for the same state, gets it without a new scan.
  */
 export const htmlConstructs: (state: EditorState) => readonly HtmlConstruct[] = perTree((state) => {
   const standIn = standInHtml(state)
@@ -166,16 +161,75 @@ export const htmlConstructs: (state: EditorState) => readonly HtmlConstruct[] = 
     for (const construct of elementConstructs(standIn, restarts, name)) found.set(construct.from, construct)
   }
   const outermost: HtmlConstruct[] = []
-  /** The end of the last construct that renders: a construct inside or overlapping it is left out. */
+  /**
+   * The end of the last construct that renders or whose rendered HTML keeps it source: a construct inside or
+   * overlapping it is left out, so each part of the note is rendered for a check at most once.
+   */
   let claimed = -1
+  /** Whether the rendered HTML of each construct source this pass checked drops note text. */
+  const checks = new Map<string, boolean>()
+  freshChecks = 0
+  let note: KeyedDefinitions | undefined
   for (const block of blocks) {
     const construct = found.get(block.from)
     if (!construct?.renders || construct.from < claimed) continue
     claimed = construct.to
+    if (construct.checked) {
+      note ??= noteDefinitions(state)
+      const source = state.sliceDoc(construct.from, construct.to)
+      let drops =
+        checks.get(source) ?? (lastChecks.key === note.referencesKey ? lastChecks.checks.get(source) : undefined)
+      if (drops === undefined) {
+        freshChecks++
+        drops = dropsText(fragmentHtml(source, { definitions: note.definitions }))
+      }
+      checks.set(source, drops)
+      if (drops) continue
+    }
     outermost.push({ from: construct.from, to: construct.to })
   }
+  lastChecks = { key: note?.referencesKey, checks }
   return outermost
 })
+
+/**
+ * The checks of the last `htmlConstructs` pass by construct source (`dropsText` of its rendered HTML), with the key of
+ * the link reference definitions they rendered with. A check depends on those two alone (the widget renders its
+ * footnotes from its own source), so a pass takes it from here when the pass before checked the same source with equal
+ * references, and an edit outside every construct renders none of them again. A pass keeps only its own checks.
+ */
+let lastChecks: { key: string | undefined; checks: Map<string, boolean> } = { key: undefined, checks: new Map() }
+
+/** How many constructs the last `htmlConstructs` pass rendered for its check: those it could not take from the pass before. */
+let freshChecks = 0
+
+/** How many constructs the last pass rendered with markdown-it to check them (`dropsText`). */
+export function freshConstructChecks(): number {
+  return freshChecks
+}
+
+/**
+ * Whether `html`, markdown-it's HTML for a construct as its widget renders it (`fragmentHtml`), holds what the
+ * widget would drop with note text, read as the browser reads it (`scanTags`): markup the browser drops (a comment, a
+ * bogus comment, `</>`, a tag the text ends inside) or a tag off the allow-list, whose element the sanitizer drops.
+ * markdown-it's own tags are all on the allow-list, and it escapes every other `<` of the note, so what this finds
+ * comes from the note's HTML, read with the quotes markdown-it really writes.
+ */
+function dropsText(html: string): boolean {
+  let drops = false
+  scanTags(
+    html,
+    [],
+    () => false,
+    (_start, _end, name) => {
+      if (!OPENER_TAGS.has(name)) drops = true
+    },
+    () => {
+      drops = true
+    },
+  )
+  return drops
+}
 
 /** The allow-listed names of the start tags that HTML blocks start with, each once. */
 function openerNames(html: string, blocks: readonly StandInBlock[]): Set<string> {
@@ -323,21 +377,25 @@ function elementConstructs(
     const after = blocks[firstIndex(blocks, end, (block) => block.to) + 1]?.start ?? html.length
     const firstTag = firstIndex(tags, start, (tag) => tag.start)
     const endTag = firstIndex(tags, after, (tag) => tag.start)
-    constructs.push({ from, to: end, renders: !matched || matched(firstTag, endTag) })
+    constructs.push({ from, to: end, renders: !matched || matched(firstTag, endTag), checked })
   }
   return constructs
 }
 
-/** A construct of one element (`elementConstructs`); `renders` is false when its tags keep it source. */
+/**
+ * A construct of one element (`elementConstructs`); `renders` is false when its tags keep it source, and `checked` is
+ * true unless the element is `details`, whose inner tags and rendered HTML are not checked.
+ */
 interface FoundConstruct extends HtmlConstruct {
   renders: boolean
+  checked: boolean
 }
 
 /**
  * A start or end tag that `scanTags` read: where it starts in the stand-in HTML and its name in lower case. Markup that
- * the browser drops with its text (`scanTags`'s `onDropped`: a comment, a bogus comment such as `<?…>`, or `</>`) is
- * read as a tag with an empty name, which is off the allow-list, so a construct of any element but `details` (whose
- * inner tags are not checked) holding one stays source.
+ * the browser drops with its text (`scanTags`'s `onDropped`: a comment, a bogus comment such as `<?…>`, `</>` or a tag
+ * the text ends inside) is read as a tag with an empty name, which is off the allow-list, so a construct of any element
+ * but `details` (whose inner tags are not checked) holding one stays source.
  */
 interface ReadTag {
   start: number
@@ -516,13 +574,14 @@ function standInHtml(state: EditorState): StandIn {
  * Calls `onTag` with the start, the end (after its `>`), the name (in lower case) and the kind of each start and end
  * tag that the browser's HTML tokenizer reads in `html`, and `onDropped` with the start of each piece of markup that
  * the browser drops with its text: a comment (`<!--`), a bogus comment (`<?…`, `<!…` such as `<![CDATA[…`, and `</`
- * before a character other than a letter or `>`) and `</>`, in one linear pass. Like that tokenizer it skips comments
- * (`<!-->` and `<!--->` are whole comments, `-->` and `--!>` end one), bogus comments up to the first `>`, attribute
- * values (quoted only right after `=`), and the content of raw-text elements up to an end tag of the same name
- * (script with its escaped and double-escaped states; plaintext runs to the end). A tag name runs to a space, `/` or
- * `>`, and a tag that the text ends inside is no tag. When a skip would run past an offset of `restarts` (ascending)
- * and `mayRestart()` holds, scanning starts afresh at that offset instead; the skip then scans no further than that
- * offset, so each character is scanned a bounded number of times.
+ * before a character other than a letter or `>`), `</>`, and a tag that the text ends inside, which is no tag; in one
+ * linear pass. Like that tokenizer it skips comments (`<!-->` and `<!--->` are whole comments, `-->` and `--!>` end
+ * one), bogus comments up to the first `>`, attribute values (quoted only right after `=`), and the content of
+ * raw-text elements up to an end tag of the same name (script with its escaped and double-escaped states; plaintext
+ * runs to the end). A tag name runs to a space, `/` or `>`. When a skip would run past an offset of `restarts`
+ * (ascending) and `mayRestart()` holds, scanning starts afresh at that offset instead (a tag cut there is no tag and
+ * is not reported); the skip then scans no further than that offset, so each character is scanned a bounded number
+ * of times.
  */
 function scanTags(
   html: string,
@@ -567,6 +626,7 @@ function scanTags(
         } else if (limit < html.length) {
           resume = limit
         } else {
+          onDropped(at)
           return
         }
       }

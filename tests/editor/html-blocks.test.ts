@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import type { LivePreviewEditor } from '../../src/editor/index.ts'
 import { buildPreviewWidgets } from '../../src/editor/live-preview/blocks.ts'
+import { freshConstructChecks } from '../../src/editor/live-preview/html-blocks.ts'
 import { editorFocusTracking } from '../../src/editor/live-preview/selection.ts'
 import { HtmlBlockWidget, ImageWidget } from '../../src/editor/live-preview/widgets.ts'
 import { decorationList, growthRatio, hidden, markdownState, mountEditor, widgets } from './helpers.ts'
@@ -107,6 +108,22 @@ describe('HTML block widgets', () => {
     expect(widgets(`${block}\n\nafter‸`)).toEqual([])
   })
 
+  it.each([
+    '<div>\n<b title="x\n\nsecret\n\nhttps://e.com <!-- hidden -->\n\n[l](u)\n\n</b></div>',
+    '<div>\n<b title="x\n\nsecret\n\nhttps://e.com <script>x</script>\n\n[l](u)\n\n</b></div>',
+    '<div>\n<b title="x\n\nsecret\n\nhttps://e.com <?x?>\n\n[l](u)\n\n</b></div>',
+    '<div>\n<b title="x\n\n$a$\n\n</b></div>',
+  ])('keeps a construct whose rendered HTML reads an open attribute value to other markup as source: %j', (block) => {
+    // The Markdown inside keeps its live preview, such as an inline math widget.
+    expect(widgets(`${block}\n\nafter‸`).filter((item) => item.widget instanceof HtmlBlockWidget)).toEqual([])
+  })
+
+  it('checks the rendered HTML with the note’s link reference definitions, as the widget renders it', () => {
+    // With its definition, `[l]` renders as a link whose `href="` ends the title value, so the `</b></div>` are tags.
+    const doc = '<div>\n<b title="x\n\n[l]\n\n</b></div>'
+    expect(texts(`${doc}\n\n[l]: u\n\nafter‸`)).toEqual([doc])
+  })
+
   it('renders a details construct holding an HTML comment, whose inner tags are not checked', () => {
     const details = '<details>\n<summary>S</summary>\n\n<!-- c -->\n\nbody\n\n</details>'
     expect(texts(`${details}\n\nafter‸`)).toEqual([details])
@@ -190,6 +207,42 @@ describe('HTML block widgets', () => {
     )
     expect(results).toEqual({ 1000: [DIV], 4000: [DIV] })
     expect(ratio).toBeLessThan(8)
+  })
+
+  /** A construct whose rendered HTML reads a comment that the stand-in reads inside an attribute value. */
+  const hiding = (text: string) => `<div>\n<b title="x\n\n${text}\n\nhttps://e.com <!-- c -->\n\n[l](u)\n\n</b></div>`
+
+  it('renders thousands of nested constructs kept as source for their rendered HTML in linear time', () => {
+    const results: Record<number, string[]> = {}
+    let run = 0
+    const ratio = growthRatio(
+      (size) => ({
+        size,
+        // Each run a new note, so no check comes from the pass before.
+        state: parsed(
+          `${'<div>\n\n'.repeat(size)}${hiding(`run ${run++}`)}\n\n${'</div>\n\n'.repeat(size)}${DIV}\n\nafter`,
+        ),
+      }),
+      ({ size, state }) => {
+        results[size] = widgetTexts(state).filter((text) => text.startsWith('<'))
+      },
+      1000,
+    )
+    // The outermost div renders a comment: the divs inside it stay source with it, and only DIV renders.
+    expect(results).toEqual({ 1000: [DIV], 4000: [DIV] })
+    expect(ratio).toBeLessThan(8)
+  })
+
+  it('renders no construct again for its check after an edit outside every construct', () => {
+    // Sources no other test checks, so none comes from an earlier pass.
+    const div = '<div>\n\ncached\n\n</div>'
+    const p = '<p>cached</p>'
+    const state = parsed(`${div}\n\n${p}\n\n${hiding('cached')}\n\nafter`)
+    expect(widgetTexts(state).filter((text) => text.startsWith('<'))).toEqual([div, p])
+    expect(freshConstructChecks()).toBe(3)
+    const edited = state.update({ changes: { from: state.doc.length, insert: ' more' } }).state
+    expect(widgetTexts(edited).filter((text) => text.startsWith('<'))).toEqual([div, p])
+    expect(freshConstructChecks()).toBe(0)
   })
 })
 

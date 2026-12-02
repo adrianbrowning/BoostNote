@@ -96,17 +96,37 @@ const unlinkified = createFragmentMarkdownIt(false)
 export function renderMarkdownFragment(source: string, options: FragmentOptions): DocumentFragment {
   const nonce = [...crypto.getRandomValues(new Uint8Array(6))].map((b) => b.toString(16).padStart(2, '0')).join('')
   const env: FragmentEnv = { math: [], nonce }
+  const html = markdownHtml(source, options, env)
+  const fragment = sanitizeHtmlFragment(html, { image: options.resolveAssetUrl, idPrefix: options.idPrefix })
+  if (env.math.length > 0) fillMathSlots(fragment, env)
+  return fragment
+}
+
+/**
+ * The HTML that `renderMarkdownFragment` sanitizes for `source` with these options, before sanitising: markdown-it's
+ * output with each math formula as a slot token, which holds no `<`, `>` or quote.
+ */
+export function fragmentHtml(
+  source: string,
+  options: Pick<FragmentOptions, 'definitions' | 'inline' | 'linkify'>,
+): string {
+  return markdownHtml(source, options, { math: [], nonce: '' })
+}
+
+/** markdown-it's HTML for `source` (`renderMarkdownFragment`), its math slots recorded in `env`. */
+function markdownHtml(
+  source: string,
+  options: Pick<FragmentOptions, 'definitions' | 'inline' | 'linkify'>,
+  env: FragmentEnv,
+): string {
   // A copy, as markdown-it adds the definitions it reads in `source` to `env.references`.
   if (options.definitions) env.references = { ...options.definitions.references }
   const md = options.linkify === false ? unlinkified : linkified
   // In inline mode only the inline token renders: the footnote plugin appends a footnotes section after it for an
   // inline footnote (`^[…]`), which would show inside the line.
-  const html = options.inline
+  return options.inline
     ? md.renderer.render(md.parseInline(source, env).slice(0, 1), md.options, env)
     : md.render(source, env)
-  const fragment = sanitizeHtmlFragment(html, { image: options.resolveAssetUrl, idPrefix: options.idPrefix })
-  if (env.math.length > 0) fillMathSlots(fragment, env)
-  return fragment
 }
 
 /** The definitions of a note that markdown-it reads in every block of it: link references and footnotes. */
