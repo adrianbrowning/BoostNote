@@ -100,8 +100,9 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  *   tags of that name only; tags of other names never count. Of the constructs of all names, one inside or
  *   overlapping an earlier one that renders is left out, so a `<details>` construct inside a rendered `<div>` one
  *   is part of the div's widget. An HTML block whose first tag is off the allow-list (`<script>`, `<style>`,
- *   `<iframe>`) or that starts with a comment or an end tag opens no construct, and HTML in a blockquote or list
- *   item is no top-level block.
+ *   `<iframe>`), whose first tag is `<col>` (outside a table the browser's fragment parser drops every
+ *   later start tag and character after it) or that starts with a comment or an end tag opens no construct, and
+ *   HTML in a blockquote or list item is no top-level block.
  * - **Stand-in HTML.** The scan reads one text standing in for markdown-it's HTML: HTML blocks and inline HTML
  *   as written, `<block>`…`</block>` around every other block (a name off the allow-list: it ends a tag left
  *   open as markdown-it's block tags do, but is no element of the note), `"">` at the start of markup that
