@@ -164,7 +164,7 @@ describe('HTML block widgets', () => {
     expect(widgets(`${block}\n\nafter‸`)).toEqual([])
   })
 
-  it.each(['<input type="text" />', '<input />', '<input type="radio" />'])(
+  it.each(['<input type="text" />', '<input />', '<input type="radio" />', '<object data="placeholder" />'])(
     'keeps a self-closing HTML block line that stays source as source, with no widget of any kind: %j',
     (block) => {
       expect(buildPreviewWidgets(markdownState(`${block}\n\nafter‸`)).size).toBe(0)
