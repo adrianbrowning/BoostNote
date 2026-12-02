@@ -334,8 +334,8 @@ interface FoundConstruct extends HtmlConstruct {
 
 /**
  * A start or end tag that `scanTags` read: where it starts in the stand-in HTML and its name in lower case. An HTML
- * comment (`<!-- -->`) is read as a tag with an empty name, which is off the allow-list, so a construct holding one
- * stays source (HTML comments stay source in the editor).
+ * comment (`<!-- -->`) is read as a tag with an empty name, which is off the allow-list, so a construct of any element
+ * but `details` (whose inner tags are not checked) holding one stays source.
  */
 interface ReadTag {
   start: number
