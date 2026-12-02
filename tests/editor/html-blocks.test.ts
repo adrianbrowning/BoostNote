@@ -118,6 +118,27 @@ describe('HTML block widgets', () => {
     expect(widgets(`${block}\n\nafter‸`).filter((item) => item.widget instanceof HtmlBlockWidget)).toEqual([])
   })
 
+  it.each([
+    '<div>\n<b title="x\n\n$y$ </b>\n\n[l](u)\n\n</div>',
+    '<div>\n<b title="x\n\nhttps://x.dev </i>\n\n[l](u) </b>\n\n</div>',
+  ])('keeps a construct whose rendered HTML leaves a note tag unmatched as source: %j', (block) => {
+    expect(widgets(`${block}\n\nafter‸`).filter((item) => item.widget instanceof HtmlBlockWidget)).toEqual([])
+  })
+
+  it.each(['<div>\n<input type="text">\n</div>', '<input type="text">', '<input type="Checkbox">', '<input>'])(
+    'keeps a construct holding an input the sanitizer drops as source: %j',
+    (block) => {
+      expect(widgets(`${block}\n\nafter‸`)).toEqual([])
+    },
+  )
+
+  it('renders a construct holding a checkbox input, as written or as a task list item', () => {
+    const block = '<div>\n<input type="checkbox">\n</div>'
+    expect(texts(`${block}\n\n<input type="checkbox">\n\nafter‸`)).toEqual([block, '<input type="checkbox">'])
+    const tasks = '<div>\n\n- [ ] task\n\n</div>'
+    expect(widgets(`${tasks}\n\nafter‸`).filter((item) => item.widget instanceof HtmlBlockWidget)).toHaveLength(1)
+  })
+
   it('checks the rendered HTML with the note’s link reference definitions, as the widget renders it', () => {
     // With its definition, `[l]` renders as a link whose `href="` ends the title value, so the `</b></div>` are tags.
     const doc = '<div>\n<b title="x\n\n[l]\n\n</b></div>'

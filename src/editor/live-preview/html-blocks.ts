@@ -3,7 +3,8 @@ import type { EditorState } from '@codemirror/state'
 import type { SyntaxNodeRef } from '@lezer/common'
 
 import { HTML_POLICY } from '../../shared/html-policy.ts'
-import { fragmentHtml } from '../render/fragment.ts'
+import { type FragmentHtml, fragmentHtml } from '../render/fragment.ts'
+import { keepsInput } from '../render/sanitize.ts'
 import { type KeyedDefinitions, noteDefinitions, VOID_ELEMENTS } from './inline-html.ts'
 import { perState, perTree } from './memo.ts'
 import { selectionTouches } from './selection.ts'
@@ -137,9 +138,11 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  *   reference, an aligned table cell; none for inline math), so an attribute value left open across blocks may end
  *   elsewhere in the widget's HTML. So a construct that would render by the rules above, other than a `<details>`
  *   one, is also rendered as its widget renders it (`fragmentHtml`, with the note's link reference definitions), and
- *   stays source when that HTML, read as the browser reads it, holds markup that the browser drops with its text or
- *   a tag off the allow-list (`dropsText`). A matched construct whose HTML holds neither renders, such as
- *   `<p>\n<b title="x` … `## Head` … `</b></p>`. The constructs inside one kept source this way stay source with it.
+ *   stays source when that HTML, read as the browser reads it, holds markup that the browser drops with its text, a
+ *   tag off the allow-list, an `input` the sanitizer drops (one whose `type` is not `checkbox`), or a note tag left
+ *   unmatched by the rules of the inner tags above (`dropsText`). A matched construct whose HTML holds none of these
+ *   renders, such as `<p>\n<b title="x` … `## Head` … `</b></p>`. The constructs inside one kept source this way stay
+ *   source with it.
  *
  * Every pass takes time linear in the note length, plus a binary search per construct (O(n log n) at worst): one
  * iterative walk of the syntax tree builds the stand-in HTML (`standInHtml`), and one scan per element name that
@@ -213,24 +216,44 @@ export function freshConstructChecks(): number {
 /**
  * Whether `html`, markdown-it's HTML for a construct as its widget renders it (`fragmentHtml`), holds what the
  * widget would drop with note text, read as the browser reads it (`scanTags`): markup the browser drops (a comment, a
- * bogus comment, `</>`, a tag the text ends inside) or a tag off the allow-list, whose element the sanitizer drops.
- * markdown-it's own tags are all on the allow-list, and it escapes every other `<` of the note, so what this finds
- * comes from the note's HTML, read with the quotes markdown-it really writes.
+ * bogus comment, `</>`, a tag the text ends inside); a tag off the allow-list, whose element the sanitizer drops; an
+ * `input` the sanitizer drops (`dropsInput`); or a note tag left unmatched. The note tags are those whose `<` is in
+ * the note's HTML (`noteHtml`), matched by the rules of `matchedTagRanges`; a note tag that an attribute value left
+ * open hides, up to a quote markdown-it writes, is no tag. markdown-it's own tags are all on the allow-list and are
+ * not matched, and it escapes every other `<` of the note, so what this finds comes from the note's HTML.
  */
-function dropsText(html: string): boolean {
+function dropsText({ html, noteHtml }: FragmentHtml): boolean {
   let drops = false
+  const noteTags: ReadTag[] = []
+  /** Index in `noteHtml` of the first range that ends after the tag scanned. */
+  let range = 0
   scanTags(
     html,
     [],
     () => false,
-    (_start, _end, name) => {
-      if (!OPENER_TAGS.has(name)) drops = true
+    (start, end, name, closing) => {
+      if (!OPENER_TAGS.has(name) || (name === 'input' && !closing && dropsInput(html, start, end))) drops = true
+      while ((noteHtml[range + 1] ?? Number.POSITIVE_INFINITY) <= start) range += 2
+      if ((noteHtml[range] ?? Number.POSITIVE_INFINITY) <= start) noteTags.push({ start, name, closing })
     },
     () => {
       drops = true
     },
   )
-  return drops
+  return drops || !matchedTagRanges(noteTags)(0, noteTags.length)
+}
+
+/**
+ * Whether the sanitizer drops the `input` start tag from `start` to `end` of `html`, by the value of its first `type`
+ * attribute (`keepsInput`). A value holding `&` counts as dropped: the browser decodes its character references, which
+ * this does not, so such an input may show as source where the widget would keep it, which is safe.
+ */
+function dropsInput(html: string, start: number, end: number): boolean {
+  const found: { type?: string } = {}
+  tagEnd(html, start + '<input'.length, end, (name, value) => {
+    if (found.type === undefined && name.toLowerCase() === 'type') found.type = value
+  })
+  return found.type?.includes('&') === true || !keepsInput(found.type ?? null)
 }
 
 /** The allow-listed names of the start tags that HTML blocks start with, each once. */
@@ -394,7 +417,7 @@ interface FoundConstruct extends HtmlConstruct {
 }
 
 /**
- * A start or end tag that `scanTags` read: where it starts in the stand-in HTML and its name in lower case. Markup that
+ * A start or end tag that `scanTags` read: where it starts in the HTML scanned and its name in lower case. Markup that
  * the browser drops with its text (`scanTags`'s `onDropped`: a comment, a bogus comment such as `<?…>`, `</>` or a tag
  * the text ends inside) is read as a tag with an empty name, which is off the allow-list, so a construct of any element
  * but `details` (whose inner tags are not checked) holding one stays source.
@@ -682,28 +705,42 @@ function endsTagName(char: string): boolean {
 
 /**
  * The offset after the `>` that ends a tag whose attributes start at `from`, or -1 when the text ends or `limit`
- * comes first.
+ * comes first. `onAttribute`, when given, gets the name (as written) and the value (as written, without its quotes;
+ * empty for none) of each attribute in order.
  */
-function tagEnd(html: string, from: number, limit: number): number {
+function tagEnd(
+  html: string,
+  from: number,
+  limit: number,
+  onAttribute?: (name: string, value: string) => void,
+): number {
   let at = from
   while (at < limit) {
     const char = html.charAt(at)
     if (char === '>') return at + 1
+    const nameFrom = at
     at++
     if (char === '/' || isHtmlSpace(char)) continue
     // An attribute name, whose first character may be `=`, runs to a space, `/`, `>` or `=`.
     while (at < limit && !endsTagName(html.charAt(at)) && html.charAt(at) !== '=') at++
+    const nameTo = at
     while (at < limit && isHtmlSpace(html.charAt(at))) at++
-    if (at >= limit || html.charAt(at) !== '=') continue
+    if (at >= limit || html.charAt(at) !== '=') {
+      onAttribute?.(html.slice(nameFrom, nameTo), '')
+      continue
+    }
     at++
     while (at < limit && isHtmlSpace(html.charAt(at))) at++
     const quote = html.charAt(at)
     if (at < limit && (quote === '"' || quote === "'")) {
       const close = indexBefore(html, quote, at + 1, limit)
       if (close === -1) return -1
+      onAttribute?.(html.slice(nameFrom, nameTo), html.slice(at + 1, close))
       at = close + 1
     } else {
+      const valueFrom = at
       while (at < limit && html.charAt(at) !== '>' && !isHtmlSpace(html.charAt(at))) at++
+      onAttribute?.(html.slice(nameFrom, nameTo), html.slice(valueFrom, at))
     }
   }
   return -1

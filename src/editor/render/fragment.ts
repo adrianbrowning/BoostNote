@@ -31,6 +31,20 @@ interface FragmentEnv extends Env {
   math: { tex: string; display: boolean }[]
   /** Random per render, so a note cannot forge a slot token. */
   nonce: string
+  /** Wraps the HTML of each `html_block` and `html_inline` token in `NOTE_HTML_START` and `NOTE_HTML_END` (`fragmentHtml`). */
+  marks?: boolean
+}
+
+/** Around the note's own HTML in a render that `fragmentHtml` marks: private-use characters, none of `<`, `>` or a quote. */
+const NOTE_HTML_START = '\uE002'
+const NOTE_HTML_END = '\uE003'
+/** Either mark; `fragmentHtml` replaces one in the note with `\uE004`, another private-use character. */
+const NOTE_HTML_MARK = /[\uE002\uE003]/g
+
+/** An `html_block` or `html_inline` token's HTML as markdown-it writes it, marked when `env` asks for it. */
+function noteHtml(tokens: Token[], index: number, _options: unknown, env?: Env): string {
+  const content = tokens[index]?.content ?? ''
+  return (env as FragmentEnv | undefined)?.marks ? `${NOTE_HTML_START}${content}${NOTE_HTML_END}` : content
 }
 
 function slot(env: FragmentEnv, tex: string, display: boolean): string {
@@ -40,8 +54,8 @@ function slot(env: FragmentEnv, tex: string, display: boolean): string {
 
 /**
  * A markdown-it instance for the live preview: the note configuration with linkify on or off, the editor's math and
- * fence rules, and each `html_inline` token's offset. Built once per linkify setting, so no call changes the
- * options of an instance another call uses.
+ * fence rules, each `html_inline` token's offset, and the note HTML marks of `fragmentHtml`. Built once per linkify
+ * setting, so no call changes the options of an instance another call uses.
  */
 function createFragmentMarkdownIt(linkify: boolean): MarkdownIt {
   const md = createMarkdownIt().set({ linkify })
@@ -57,6 +71,8 @@ function createFragmentMarkdownIt(linkify: boolean): MarkdownIt {
     if (!silent && token) token.meta = { from }
     return true
   })
+  md.renderer.rules.html_block = noteHtml
+  md.renderer.rules.html_inline = noteHtml
   // `env` is always the `FragmentEnv` that `renderMarkdownFragment` passes to `render`.
   md.renderer.rules.math_inline = (tokens, index, _options, env) => {
     const token = tokens[index]
@@ -102,15 +118,36 @@ export function renderMarkdownFragment(source: string, options: FragmentOptions)
   return fragment
 }
 
+/** markdown-it's HTML for a fragment (`fragmentHtml`) and where the note's own HTML is in it. */
+export interface FragmentHtml {
+  html: string
+  /**
+   * Where each `html_block` and `html_inline` token's HTML (the note's HTML as written, and a task list item's
+   * checkbox) starts and ends in `html`, as flat start, end pairs, ascending; markdown-it writes every other tag.
+   */
+  noteHtml: number[]
+}
+
 /**
  * The HTML that `renderMarkdownFragment` sanitizes for `source` with these options, before sanitising: markdown-it's
- * output with each math formula as a slot token, which holds no `<`, `>` or quote.
+ * output with each math formula as a slot token, which holds no `<`, `>` or quote, and where the note's own HTML is in
+ * it. The marks it renders with to find that HTML are taken out again, so `html` is the widget's HTML, except that a
+ * `\uE002` or `\uE003` of `source` reads as `\uE004`, another character with no meaning in Markdown or HTML.
  */
 export function fragmentHtml(
   source: string,
   options: Pick<FragmentOptions, 'definitions' | 'inline' | 'linkify'>,
-): string {
-  return markdownHtml(source, options, { math: [], nonce: '' })
+): FragmentHtml {
+  const marked = markdownHtml(source.replace(NOTE_HTML_MARK, '\uE004'), options, { math: [], nonce: '', marks: true })
+  // The marks alternate, as no note HTML renders inside another: odd pieces are the note's HTML.
+  const pieces = marked.split(NOTE_HTML_MARK)
+  const noteHtml: number[] = []
+  let length = 0
+  pieces.forEach((piece, index) => {
+    if (index % 2 === 1) noteHtml.push(length, length + piece.length)
+    length += piece.length
+  })
+  return { html: pieces.join(''), noteHtml }
 }
 
 /** markdown-it's HTML for `source` (`renderMarkdownFragment`), its math slots recorded in `env`. */
