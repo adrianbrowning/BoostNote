@@ -1,6 +1,7 @@
 import { syntaxTree } from '@codemirror/language'
 import type { EditorState } from '@codemirror/state'
 import type { SyntaxNodeRef } from '@lezer/common'
+import { decodeHTMLAttribute } from 'entities'
 
 import { HTML_POLICY } from '../../shared/html-policy.ts'
 import { type FragmentHtml, fragmentHtml } from '../render/fragment.ts'
@@ -245,15 +246,14 @@ function dropsText({ html, noteHtml }: FragmentHtml): boolean {
 
 /**
  * Whether the sanitizer drops the `input` start tag from `start` to `end` of `html`, by the value of its first `type`
- * attribute (`keepsInput`). A value holding `&` counts as dropped: the browser decodes its character references, which
- * this does not, so such an input may show as source where the widget would keep it, which is safe.
+ * attribute (`keepsInput`), its character references decoded as the browser decodes an attribute value.
  */
 function dropsInput(html: string, start: number, end: number): boolean {
   const found: { type?: string } = {}
   tagEnd(html, start + '<input'.length, end, (name, value) => {
-    if (found.type === undefined && name.toLowerCase() === 'type') found.type = value
+    if (found.type === undefined && name.toLowerCase() === 'type') found.type = decodeHTMLAttribute(value)
   })
-  return found.type?.includes('&') === true || !keepsInput(found.type ?? null)
+  return !keepsInput(found.type ?? null)
 }
 
 /** The allow-listed names of the start tags that HTML blocks start with, each once. */

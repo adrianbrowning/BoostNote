@@ -139,6 +139,12 @@ describe('HTML block widgets', () => {
     expect(widgets(`${tasks}\n\nafter‸`).filter((item) => item.widget instanceof HtmlBlockWidget)).toHaveLength(1)
   })
 
+  it('reads an input type with character references as the sanitizer does, decoded', () => {
+    const kept = '<div>\n<input type="&#99;heckbox">\n</div>'
+    expect(texts(`${kept}\n\nafter‸`)).toEqual([kept])
+    expect(widgets('<div>\n<input type="&#116;ext">\n</div>\n\nafter‸')).toEqual([])
+  })
+
   it.each([
     ['<div>\n\n[l](u "&#xE002;")\n\n</div>', ''],
     ['<div>\n\n&#xE003; and &#xE002; x\n\n</div>', ''],
