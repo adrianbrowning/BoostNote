@@ -5,9 +5,11 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import type { LivePreviewEditor } from '../../src/editor/index.ts'
 import { buildPreviewWidgets } from '../../src/editor/live-preview/blocks.ts'
-import { freshConstructChecks } from '../../src/editor/live-preview/html-blocks.ts'
+import { freshConstructChecks, htmlConstructs } from '../../src/editor/live-preview/html-blocks.ts'
+import { VOID_ELEMENTS } from '../../src/editor/live-preview/inline-html.ts'
 import { editorFocusTracking } from '../../src/editor/live-preview/selection.ts'
 import { HtmlBlockWidget, ImageWidget } from '../../src/editor/live-preview/widgets.ts'
+import { HTML_POLICY } from '../../src/shared/html-policy.ts'
 import { decorationList, growthRatio, hidden, markdownState, mountEditor, widgets } from './helpers.ts'
 
 const DIV = '<div align="center">\n\n**Centered**\n\n</div>'
@@ -317,6 +319,28 @@ describe('HTML block widgets', () => {
     expect(results).toEqual({ 1000: [false], 4000: [false] })
     expect(ratio).toBeLessThan(8)
   }, 30_000)
+
+  it('finds the HTML constructs of a note in time that does not grow with the number of opener tag names', () => {
+    const names = HTML_POLICY.allowedTags.filter((name) => !VOID_ELEMENTS.has(name) && name !== 'col').slice(0, 64)
+    const counts: Record<number, number> = {}
+    const ratio = growthRatio(
+      (count) => {
+        // 64 HTML blocks after 4000 paragraphs in every note; only the number of distinct names changes.
+        const blocks = Array.from({ length: 64 }, (_, i) => {
+          const name = names[i % count] as string
+          return `<${name}>\nx\n</${name}>`
+        })
+        return { count, state: parsed(`${'Some text here.\n\n'.repeat(4000)}${blocks.join('\n\n')}\n\nafter`) }
+      },
+      ({ count, state }) => {
+        counts[count] = htmlConstructs(state).length
+      },
+      16,
+    )
+    expect(counts).toEqual({ 16: 64, 64: 64 })
+    // A scan per name gives about 4 for 4x the names, one scan for all names about 1.
+    expect(ratio).toBeLessThan(2)
+  })
 
   /** A construct whose rendered HTML reads a comment that the stand-in reads inside an attribute value. */
   const hiding = (text: string) => `<div>\n<b title="x\n\n${text}\n\nhttps://e.com <!-- c -->\n\n[l](u)\n\n</b></div>`

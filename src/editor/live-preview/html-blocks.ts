@@ -152,10 +152,14 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  *   renders, such as `<p>\n<b title="x` … `## Head` … `</b></p>`. The constructs inside one kept source this way stay
  *   source with it.
  *
- * Every pass takes time linear in the note length, plus a binary search per construct (O(n log n) at worst): one
- * iterative walk of the syntax tree builds the stand-in HTML (`standInHtml`), and one scan per element name that
- * starts an HTML block (at most the allow-list's length) reads its tags (`elementConstructs`), pushing and popping
- * each open element once; one pass over the tags read in each scan then tells in constant time whether a construct
+ * Every pass takes time linear in the note length, plus binary searches (O(n log n) at worst): one iterative walk of
+ * the syntax tree builds the stand-in HTML (`standInHtml`), one regular-expression pass finds where the text of a tag
+ * of each element name that starts an HTML block appears (`nameTagStarts`), and a scan per such name reads its tags
+ * (`elementConstructs`), pushing and popping each open element once. A name's scan reads only from the HTML block
+ * start before each place its name appears while no element of the name is open, and jumps over the rest, where the
+ * scan would start afresh at that block anyway; so a note whose HTML blocks open many different names is not read
+ * once per name (a name that is left open, or that appears in many paragraphs after one HTML block, still reads that
+ * part of the note). One pass over the tags read in each scan then tells in constant time whether a construct
  * holds only matched tags (`matchedTagRanges`), once binary searches find its first and last tags. The constructs
  * whose rendered HTML is checked do not overlap, so the renders and their scans together read each part of the note
  * at most once; each render reads the used link reference definitions through a layer over them, not a copy
@@ -168,10 +172,13 @@ export const htmlConstructs: (state: EditorState) => readonly HtmlConstruct[] = 
   const standIn = standInHtml(state)
   const { html, blocks } = standIn
   const restarts = blocks.filter((block) => block.htmlBlock).map((block) => block.start)
+  const names = openerNames(html, blocks)
+  const tagStarts = nameTagStarts(html, names)
   /** Each element's construct by its first line start. */
   const found = new Map<number, FoundConstruct>()
-  for (const name of openerNames(html, blocks)) {
-    for (const construct of elementConstructs(standIn, restarts, name)) found.set(construct.from, construct)
+  for (const name of names) {
+    const starts = tagStarts.get(name) ?? []
+    for (const construct of elementConstructs(standIn, restarts, name, starts)) found.set(construct.from, construct)
   }
   const outermost: HtmlConstruct[] = []
   /**
@@ -285,14 +292,31 @@ function openerNames(html: string, blocks: readonly StandInBlock[]): Set<string>
 }
 
 /**
+ * For each of `names`, the ascending offsets in `html` of each `<name` and `</name` whose name, as a tag name runs (to
+ * a space, `/` or `>`), is that name in any case: a superset of where `scanTags` reads a tag of the name, in one pass.
+ */
+function nameTagStarts(html: string, names: ReadonlySet<string>): Map<string, number[]> {
+  const starts = new Map<string, number[]>()
+  for (const name of names) starts.set(name, [])
+  for (const match of html.matchAll(/<\/?([A-Za-z][^\s/>]*)/g)) {
+    starts.get((match[1] as string).toLowerCase())?.push(match.index)
+  }
+  return starts
+}
+
+/**
  * Every construct that `name` opens, nested ones included, in document order, by the rules of `htmlConstructs` for
- * the tags of `name` alone. `restarts` holds where each HTML block starts in `html`. A construct holding a tag off
- * the allow-list or an unmatched tag (`matchedTagRanges`) does not render.
+ * the tags of `name` alone. `restarts` holds where each HTML block starts in `html`, and `tagStarts` where the text of
+ * a tag of `name` may start (`nameTagStarts`). While no element of `name` is open and no block waits to settle, the
+ * scan jumps to the last HTML block start at or before the next of `tagStarts`: the scan starts afresh there anyway,
+ * and nothing before it changes the result. A construct holding a tag off the allow-list or an unmatched tag
+ * (`matchedTagRanges`) does not render.
  */
 function elementConstructs(
   { html, blocks, scopes, wrappers }: StandIn,
   restarts: readonly number[],
   name: string,
+  tagStarts: readonly number[],
 ): FoundConstruct[] {
   const isVoid = VOID_ELEMENTS.has(name)
   /** Every tag the scan reads in document order, the stand-in block tags left out. */
@@ -334,12 +358,12 @@ function elementConstructs(
       }
     }
   }
-  /** Moves the scan to the last block that starts at or before `index` of `html`, settling each block it leaves. */
+  /** Moves the scan to the last block that starts at or before `index` of `html`, settling the block it leaves. */
   const reach = (index: number) => {
-    for (let next = blocks[current + 1]; next && next.start <= index; next = blocks[current + 1]) {
-      settle(blocks[current]?.to ?? 0)
-      current++
-    }
+    if ((blocks[current + 1]?.start ?? Number.POSITIVE_INFINITY) > index) return
+    // Settling the block left empties `closed`, so the blocks after it up to `index` have nothing to settle.
+    settle(blocks[current]?.to ?? 0)
+    current = firstIndex(blocks, index + 1, (block) => block.start) - 1
   }
   /** Index in `scopes` of the first scope the scan has not entered. */
   let nextScope = 0
@@ -354,6 +378,26 @@ function elementConstructs(
       stack.push({ end: scope.end, table, closes: table ? -1 : (stack.at(-1)?.closes ?? -1) })
     }
     popEnded(index)
+  }
+  /** Index in `tagStarts` of the first one at or after the scan position. */
+  let nextTagStart = 0
+  /** Where the scan goes on from `from`: there, or a later HTML block start when nothing in between counts. */
+  const jump = (from: number) => {
+    if (depth !== 0) return from
+    // Settles the block the scan has left, so a construct it closed gets its end.
+    reach(from)
+    if (closed.length > 0) return from
+    while ((tagStarts[nextTagStart] ?? Number.POSITIVE_INFINITY) < from) nextTagStart++
+    const tagStart = tagStarts[nextTagStart]
+    if (tagStart === undefined) return html.length
+    const restart = restarts[firstIndex(restarts, tagStart + 1, (start) => start) - 1] ?? 0
+    if (restart <= from) return from
+    // No scope or element of `name` is open at a top-level HTML block start with no element of `name` open.
+    popEnded(restart)
+    nextScope = firstIndex(scopes, restart, (scope) => scope.start)
+    nextWrapper = firstIndex(wrappers, restart, (start) => start)
+    reach(restart)
+    return restart
   }
   scanTags(
     html,
@@ -402,6 +446,7 @@ function elementConstructs(
     (start) => {
       tags.push({ start, name: '', closing: false })
     },
+    jump,
   )
   reach(html.length)
   settle(blocks[current]?.to ?? 0)
@@ -627,7 +672,8 @@ function standInHtml(state: EditorState): StandIn {
  * runs to the end). A tag name runs to a space, `/` or `>`. When a skip would run past an offset of `restarts`
  * (ascending) and `mayRestart()` holds, scanning starts afresh at that offset instead (a tag cut there is no tag and
  * is not reported); the skip then scans no further than that offset, so each character is scanned a bounded number
- * of times.
+ * of times. `jump`, when given, gets each offset the scan would go on from and returns where it goes on instead (that
+ * offset or a later one).
  */
 function scanTags(
   html: string,
@@ -635,14 +681,17 @@ function scanTags(
   mayRestart: () => boolean,
   onTag: (start: number, end: number, name: string, closing: boolean) => void,
   onDropped: (start: number) => void,
+  jump: (from: number) => number = (from) => from,
 ): void {
   let nextRestart = 0
   /** The first offset of `restarts` after `from` when scanning may start afresh there, else the text's length. */
   const limitAfter = (from: number) => {
-    while ((restarts[nextRestart] ?? Number.POSITIVE_INFINITY) <= from) nextRestart++
+    if ((restarts[nextRestart] ?? Number.POSITIVE_INFINITY) <= from) {
+      nextRestart = firstIndex(restarts, from + 1, (start) => start)
+    }
     return mayRestart() ? (restarts[nextRestart] ?? html.length) : html.length
   }
-  for (let at = html.indexOf('<'); at !== -1; ) {
+  for (let at = html.indexOf('<', jump(0)); at !== -1; ) {
     const next = html.charAt(at + 1)
     let resume: number
     if (next === '!' || next === '?') {
@@ -677,7 +726,7 @@ function scanTags(
         }
       }
     }
-    at = html.indexOf('<', Math.min(resume, limitAfter(at)))
+    at = html.indexOf('<', jump(Math.min(resume, limitAfter(at))))
   }
 }
 
