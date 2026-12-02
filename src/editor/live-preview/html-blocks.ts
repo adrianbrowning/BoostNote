@@ -140,20 +140,25 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  *   (`dropsInput`: any but a checkbox); or an unmatched tag: a start
  *   tag of a non-void element with no end tag of its name in nesting order, an end tag with no start tag, or an end
  *   tag of a void element. Every such piece of markup and tag the scan reads in it counts (the stand-in `<block>`
- *   tags do not), in any block and scope. A construct that stays source shows its own tags as source, and the
+ *   tags do not), in any block and scope. The scan reads only the markup lezer reads as HTML; markup in text that
+ *   lezer reads as text but markdown-it may write as HTML (`<!doctype x>`, a comment in a subscript run) is left to
+ *   the rendered HTML check below. A construct that stays source shows its own tags as source, and the
  *   constructs inside it render by these rules, as inside an unclosed one. `<details>` follows the same rules.
  * - **Rendered HTML.** The stand-in cannot tell every quote markdown-it writes (a linkified URL, a footnote
  *   reference, an aligned table cell; none for inline math), so an attribute value left open across blocks may end
- *   elsewhere in the widget's HTML. So a construct that would render by the rules above and holds a tag that starts
- *   in one block and ends in a later one (`unsure`), is also rendered as its widget renders
+ *   elsewhere in the widget's HTML, and lezer reads as text some markup that markdown-it writes as HTML (a lowercase
+ *   declaration `<!doctype x>`, a comment in a subscript run, an autolink that lezer reads over a comment). So a
+ *   construct that would render by the rules above and holds a tag that starts in one block and ends in a later one,
+ *   or a `<` of text outside code (`TEXT_NODES`) that a letter, `!`, `?` or `/` follows (`unsure`), is also rendered
+ *   as its widget renders
  *   it (`fragmentHtml`, with the note's link reference definitions its source can look up, `usedDefinitions`, the
  *   same ones its widget gets), and
  *   stays source when that HTML, read as the browser reads it, holds markup that the browser drops with its text, a
  *   tag off the allow-list, an `input` the sanitizer drops (one whose `type` is not `checkbox`), or a note tag left
  *   unmatched by the rules of the inner tags above (`dropsText`). A matched construct whose HTML holds none of these
  *   renders, such as `<p>\n<b title="x` … `## Head` … `</b></p>`. The constructs inside one kept source this way stay
- *   source with it. A construct with no such tag is not rendered for its check, so typing inside it renders nothing
- *   with markdown-it until its widget shows.
+ *   source with it. A construct with neither is not rendered for its check (a `<` before a space, as in `1 < 2`, is
+ *   no markup in either parser), so typing inside it renders nothing with markdown-it until its widget shows.
  *
  * Every pass takes time linear in the note length, plus binary searches (O(n log n) at worst): one iterative walk of
  * the syntax tree builds the stand-in HTML (`standInHtml`), one regular-expression pass finds where the text of a tag
@@ -318,7 +323,7 @@ function nameTagStarts(html: string, names: ReadonlySet<string>): Map<string, nu
  * (`matchedTagRanges`) does not render.
  */
 function elementConstructs(
-  { html, blocks, scopes, wrappers }: StandIn,
+  { html, blocks, scopes, wrappers, textMarkup }: StandIn,
   restarts: readonly number[],
   name: string,
   tagStarts: readonly number[],
@@ -473,7 +478,8 @@ function elementConstructs(
     const firstTag = firstIndex(tags, start, (tag) => tag.start)
     const endTag = firstIndex(tags, after, (tag) => tag.start)
     const unsureTag = unsure[firstIndex(unsure, start, (at) => at)] ?? Number.POSITIVE_INFINITY
-    constructs.push({ from, to: end, renders: matched(firstTag, endTag), unsure: unsureTag < after })
+    const markup = textMarkup[firstIndex(textMarkup, start, (at) => at)] ?? Number.POSITIVE_INFINITY
+    constructs.push({ from, to: end, renders: matched(firstTag, endTag), unsure: unsureTag < after || markup < after })
   }
   return constructs
 }
@@ -482,7 +488,8 @@ function elementConstructs(
  * A construct of one element (`elementConstructs`); `renders` is false when its tags keep it source (an `input` the
  * sanitizer drops among them), and `unsure` is true when the stand-in alone cannot tell that its widget keeps its
  * text: it holds a tag that starts in one block and ends in a later one, where markdown-it may write a quote that
- * ends an attribute value elsewhere.
+ * ends an attribute value elsewhere, or a `<` of text that may start markup markdown-it reads as HTML
+ * (`StandIn.textMarkup`).
  */
 interface FoundConstruct extends HtmlConstruct {
   renders: boolean
@@ -590,6 +597,12 @@ interface StandIn {
   scopes: StandInScope[]
   /** Where each `<block>` and `</block>` that stands in for markdown-it's block tags starts in `html`, ascending. */
   wrappers: number[]
+  /**
+   * Where each `<` of text outside code that a letter, `!`, `?` or `/` follows is in `html`, blanked, ascending: lezer
+   * read no HTML there, but markdown-it may (a lowercase declaration `<!doctype x>`, a comment in a subscript run, an
+   * autolink that lezer reads over a comment).
+   */
+  textMarkup: number[]
 }
 
 /**
@@ -612,18 +625,26 @@ function standInHtml(state: EditorState): StandIn {
   const blocks: StandInBlock[] = []
   const scopes: StandInScope[] = []
   const wrappers: number[] = []
+  const textMarkup: number[] = []
   /** The scopes the walk is in, innermost last. */
   const inScopes: StandInScope[] = []
   /** The document offset up to which the text of the nodes entered is in `html`. */
   let at = 0
   /** Nodes entered and not yet left, the Document left out. */
   let level = 0
-  const text = (to: number) => {
-    html += escapedText(source.slice(at, to))
+  /** Writes the source up to `to` as text; `code` when it is the content of a `TEXT_NODES` node, which is never HTML. */
+  const text = (to: number, code = false) => {
+    const part = source.slice(at, to)
+    if (!code) {
+      for (let index = part.indexOf('<'); index !== -1; index = part.indexOf('<', index + 1)) {
+        if (/^[A-Za-z!?/]$/.test(source.charAt(at + index + 1))) textMarkup.push(html.length + index)
+      }
+    }
+    html += escapedText(part)
     at = to
   }
-  const close = (node: SyntaxNodeRef) => {
-    text(node.to)
+  const close = (node: SyntaxNodeRef, code = false) => {
+    text(node.to, code)
     if (node.type.is('Block')) {
       wrappers.push(html.length)
       html += '</block>'
@@ -667,7 +688,7 @@ function standInHtml(state: EditorState): StandIn {
       }
       if (QUOTED_MARKUP[node.name]) html += '"">'
       if (TEXT_NODES[node.name]) {
-        close(node)
+        close(node, true)
         return false
       }
       level++
@@ -678,7 +699,7 @@ function standInHtml(state: EditorState): StandIn {
       close(node)
     },
   })
-  return { html, blocks, scopes, wrappers }
+  return { html, blocks, scopes, wrappers, textMarkup }
 }
 
 /**

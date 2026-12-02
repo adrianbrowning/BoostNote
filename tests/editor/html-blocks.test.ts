@@ -219,6 +219,22 @@ describe('HTML block widgets', () => {
     expect(widgets(`${details}\n\nafter‸`).filter((item) => item.widget instanceof HtmlBlockWidget)).toEqual([])
   })
 
+  it.each([
+    '<div>\n\nText <!doctype hidden words> more\n\n</div>',
+    '<details>\n<summary>S</summary>\n\nText <!doctype hidden words> more\n\n</details>',
+    '<div>\n\nText ~a<!--x-->b~ more\n\n</div>',
+    '<details>\n<summary>S</summary>\n\nText ~a<!--x-->b~ more\n\n</details>',
+    '<div>\n\nText <ab:x<!--hidden--> more\n\n</div>',
+    '<details>\n<summary>S</summary>\n\nText <ab:x<!--hidden--> more\n\n</details>',
+  ])('keeps as source a construct holding markup that lezer reads as text and markdown-it as HTML: %j', (block) => {
+    expect(widgets(`${block}\n\nend‸`).filter((item) => item.widget instanceof HtmlBlockWidget)).toEqual([])
+  })
+
+  it('renders a construct whose text holds a < that starts no markup', () => {
+    const doc = '<div>\n\n**bold** and 1 < 2\n\n</div>'
+    expect(texts(`${doc}\n\nafter‸`)).toEqual([doc])
+  })
+
   it('renders a details construct whose inner tags are all allow-listed and matched', () => {
     const details = '<details open>\n<summary>S <kbd>K</kbd></summary>\n\nbody <b>x</b>\n\n</details>'
     expect(texts(`${details}\n\nafter‸`)).toEqual([details])
@@ -414,7 +430,7 @@ describe('HTML block widgets', () => {
   it('renders no construct with markdown-it for its check while typing inside one with no tag across blocks', () => {
     // A source no other test checks, so none comes from an earlier pass.
     const doc =
-      '<div align="center">\n\n**typing** here <kbd>K</kbd> <input type="checkbox" checked>\n\n- [ ] task\n\n</div>\n\nafter'
+      '<div align="center">\n\n**typing** here <kbd>K</kbd> <input type="checkbox" checked> and 1 < 2\n\n- [ ] task\n\n</div>\n\nafter'
     let state = parsed(doc)
     expect(htmlConstructs(state)).toHaveLength(1)
     expect(freshConstructChecks()).toBe(0)
