@@ -233,6 +233,26 @@ describe('HTML block widgets', () => {
     expect(ratio).toBeLessThan(8)
   })
 
+  it('renders thousands of constructs in a note with thousands of link reference definitions in linear time', () => {
+    const counts: Record<number, number> = {}
+    let run = 0
+    const ratio = growthRatio(
+      (size) => {
+        // Each run a new note, so no check comes from the pass before.
+        const id = run++
+        const blocks = Array.from({ length: size }, (_, i) => `<p>r${id}x${i}</p>\n\n`).join('')
+        const definitions = Array.from({ length: size }, (_, i) => `[r${i}]: https://x.dev/${i}\n`).join('')
+        return { size, state: parsed(`${blocks}${definitions}\nafter`) }
+      },
+      ({ size, state }) => {
+        counts[size] = widgetTexts(state).filter((text) => text.startsWith('<p>')).length
+      },
+      1000,
+    )
+    expect(counts).toEqual({ 1000: 1000, 4000: 4000 })
+    expect(ratio).toBeLessThan(8)
+  })
+
   it('renders no construct again for its check after an edit outside every construct', () => {
     // Sources no other test checks, so none comes from an earlier pass.
     const div = '<div>\n\ncached\n\n</div>'

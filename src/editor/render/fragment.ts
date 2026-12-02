@@ -119,8 +119,9 @@ function markdownHtml(
   options: Pick<FragmentOptions, 'definitions' | 'inline' | 'linkify'>,
   env: FragmentEnv,
 ): string {
-  // A copy, as markdown-it adds the definitions it reads in `source` to `env.references`.
-  if (options.definitions) env.references = { ...options.definitions.references }
+  // A layer over the note's references, not a copy (constant time per render): markdown-it reads the inherited
+  // entries and adds the definitions it reads in `source` to the layer, leaving the note's object unchanged.
+  if (options.definitions) env.references = Object.create(options.definitions.references)
   const md = options.linkify === false ? unlinkified : linkified
   // In inline mode only the inline token renders: the footnote plugin appends a footnotes section after it for an
   // inline footnote (`^[…]`), which would show inside the line.

@@ -147,9 +147,11 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  * each open element once; one pass over the tags read in each scan then tells in constant time whether a construct
  * holds only matched tags (`matchedTagRanges`), once binary searches find its first and last tags. The constructs
  * whose rendered HTML is checked do not overlap, so the renders and their scans together read each part of the note
- * at most once, and a construct source checked by the pass before with equal link references is not rendered again
- * (`lastChecks`). The result depends only on the document and its syntax tree, so it is kept per tree (`perTree`): a
- * selection-only transaction, or a second caller for the same state, gets it without a new scan.
+ * at most once; each render reads the note's link reference definitions through a layer over them, not a copy
+ * (`fragmentHtml`), so the definitions add no time per render. A construct source checked by the pass before with
+ * equal link references is not rendered again (`lastChecks`). The result depends only on the document and its syntax
+ * tree, so it is kept per tree (`perTree`): a selection-only transaction, or a second caller for the same state, gets
+ * it without a new scan.
  */
 export const htmlConstructs: (state: EditorState) => readonly HtmlConstruct[] = perTree((state) => {
   const standIn = standInHtml(state)
