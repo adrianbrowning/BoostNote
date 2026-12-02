@@ -152,8 +152,8 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  *   construct that would render by the rules above and holds a tag that starts in one block and ends in a later one,
  *   or a `<` of text that a letter, `!`, `?` or `/` follows (`unsure`), outside code (`TEXT_NODES`) and outside what
  *   markdown-it reads no HTML in as lezer reads it (`readsNoHtml`: a backslash escape, an autolink holding no `<` after
- *   its first, the destination or title of a link markdown-it reads as that link, not one with a `javascript:`
- *   destination), or such a `<` in the text of a link reference definition that markdown-it does not read as lezer
+ *   its first, the destination or title of a link or image markdown-it reads as that link or image, not one with a
+ *   `javascript:` destination nor a link right after an unescaped `^`, which markdown-it reads as an inline footnote), or such a `<` in the text of a link reference definition that markdown-it does not read as lezer
  *   does (`readsDefinition`), is also rendered as its widget renders
  *   it (`fragmentHtml`, with the note's link reference definitions its source can look up, `usedDefinitions`, the
  *   same ones its widget gets), and
@@ -607,7 +607,8 @@ interface StandIn {
    * Where each `<` of text that a letter, `!`, `?` or `/` follows is in `html`, blanked, ascending, outside code and
    * outside what markdown-it reads no HTML in (`readsNoHtml`): lezer read no HTML there, but markdown-it may (a
    * lowercase declaration `<!doctype x>`, a comment in a subscript run, an autolink that lezer reads over a comment, a
-   * comment in the title of a link whose destination markdown-it refuses). A link reference definition that holds such
+   * comment in the title of a link or image whose destination markdown-it refuses, or of a link right after an
+   * unescaped `^`, which markdown-it reads as an inline footnote). A link reference definition that holds such
    * a `<` and that markdown-it does not read as lezer does (`readsDefinition`) adds one offset, where it would be.
    */
   textMarkup: number[]

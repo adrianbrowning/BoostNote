@@ -228,6 +228,11 @@ describe('HTML block widgets', () => {
     '<details>\n<summary>S</summary>\n\nText <ab:x<!--hidden--> more\n\n</details>',
     '<div>\n\nText [a](javascript:x "<!--hidden-->") more\n\n</div>',
     '<details>\n<summary>S</summary>\n\nText [a](javascript:x "<!--hidden-->") more\n\n</details>',
+    '<div>\n\nText ![a](javascript:x "<!--hidden-->") more\n\n</div>',
+    '<details>\n<summary>S</summary>\n\nText ![a](javascript:x "<!--hidden-->") more\n\n</details>',
+    '<div>\n\n^[a](b "<!--hidden-->")\n\n</div>',
+    '<details>\n<summary>S</summary>\n\n^[a](b "<!--hidden-->")\n\n</details>',
+    '<div>\n\n^[a](<!--x-->)\n\n</div>',
     '<div>\n\n[a]: javascript:x "<!--hidden-->"\n\n</div>',
     '<div>\n\n[a]: x (b (<!--hidden-->)\n\n</div>',
     '<div>\n\n[a]: x\n(b (<!--hidden-->)\n\n</div>',
@@ -459,6 +464,8 @@ describe('HTML block widgets', () => {
   it.each([
     'an autolink <https://example.com> and <me@example.com>',
     'a destination [a](<docs/a b.md>) and a title [b](c.md "<em>")',
+    'an image destination ![a](<docs/a b.png>)',
+    'an image title ![a](c.png "<em>")',
     'escapes \\<b and \\<!-- x',
   ])('renders no construct with markdown-it for its check while typing inside one holding %s', (body) => {
     // Sources no other test checks, so none comes from an earlier pass.

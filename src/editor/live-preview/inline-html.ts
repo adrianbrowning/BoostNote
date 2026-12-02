@@ -151,24 +151,34 @@ const VOID_TAGS = new Set([...VOID_ELEMENTS].filter((tag) => INLINE_TAGS.has(tag
 const TEXT_SPANS: Record<string, true> = { InlineCode: true, Escape: true, InlineMath: true }
 
 /**
- * Whether a node of an inline tree, outside an image, is text where markdown-it reads no HTML although its source
- * holds a `<`: a `TEXT_SPANS` node, an autolink whose only `<` is its first character (markdown-it's autolink holds no
- * further `<`), and the destination or title of a link that markdown-it reads as that inline link (`readsInlineLink`:
- * not one whose destination it refuses, such as `javascript:`, where it reads the title as text and HTML). `read` gives
- * the document's text between two offsets.
+ * Whether a node of an inline tree is text where markdown-it reads no HTML although its source holds a `<`: a
+ * `TEXT_SPANS` node, an autolink whose only `<` is its first character (markdown-it's autolink holds no further `<`),
+ * and the destination or title of a link or image that markdown-it reads as that inline link or image
+ * (`readsInlineLink`: not one whose destination it refuses, such as `javascript:`, where it reads the title as text
+ * and HTML, nor one right after an unescaped `^`, where markdown-it-footnote's `footnote_inline` rule, which runs
+ * before the link rule, reads `^[…]` as an inline footnote and the `(…)` as text and HTML). The inline rule calls it
+ * only outside images; `standInHtml` calls it for images too. `read` gives the document's text between two offsets.
  */
 export function readsNoHtml(node: SyntaxNodeRef, read: (from: number, to: number) => string): boolean {
   if (TEXT_SPANS[node.name]) return true
   if (node.name === 'Autolink') return !read(node.from + 1, node.to).includes('<')
   if (node.name !== 'URL' && node.name !== 'LinkTitle') return false
   const link = node.node.parent
-  if (link?.name !== 'Link') return false
+  if (!link || (link.name !== 'Link' && link.name !== 'Image') || footnoteBefore(link.from, read)) return false
   for (let mark = link.firstChild; mark; mark = mark.nextSibling) {
     if (mark.name === 'LinkMark' && read(mark.from, mark.to) === '(') {
       return readsInlineLink(read(link.from, link.to), mark.from - link.from, link.to - link.from)
     }
   }
   return false
+}
+
+/** Whether an unescaped `^` comes right before `from`, so markdown-it reads a `[` there as an inline footnote. */
+function footnoteBefore(from: number, read: (from: number, to: number) => string): boolean {
+  let at = from - 1
+  if (at < 0 || read(at, from) !== '^') return false
+  while (at > 0 && read(at - 1, at) === '\\') at--
+  return (from - 1 - at) % 2 === 0
 }
 
 /** An inline HTML span in the document: a void tag, or from the `<` of an opening tag to the `>` of its closing tag. */
