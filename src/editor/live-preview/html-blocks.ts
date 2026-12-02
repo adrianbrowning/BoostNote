@@ -136,7 +136,8 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  * - **Inner tags.** A construct stays source when it holds markup that the browser drops
  *   with its text: an HTML comment (`<!-- -->`), a bogus comment (a processing instruction `<?…>`, a declaration
  *   `<!…>`, a CDATA section `<![CDATA[…]]>`, `</` before a character other than a letter or `>`), `</>` or a tag that
- *   the text ends inside; a tag off the allow-list (`<script>`, `<style>`, `<blink>`); or an unmatched tag: a start
+ *   the text ends inside; a tag off the allow-list (`<script>`, `<style>`, `<blink>`); an `input` the sanitizer drops
+ *   (`dropsInput`: any but a checkbox); or an unmatched tag: a start
  *   tag of a non-void element with no end tag of its name in nesting order, an end tag with no start tag, or an end
  *   tag of a void element. Every such piece of markup and tag the scan reads in it counts (the stand-in `<block>`
  *   tags do not), in any block and scope. A construct that stays source shows its own tags as source, and the
@@ -144,7 +145,7 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  * - **Rendered HTML.** The stand-in cannot tell every quote markdown-it writes (a linkified URL, a footnote
  *   reference, an aligned table cell; none for inline math), so an attribute value left open across blocks may end
  *   elsewhere in the widget's HTML. So a construct that would render by the rules above and holds a tag that starts
- *   in one block and ends in a later one, or an `input` start tag (`unsure`), is also rendered as its widget renders
+ *   in one block and ends in a later one (`unsure`), is also rendered as its widget renders
  *   it (`fragmentHtml`, with the note's link reference definitions its source can look up, `usedDefinitions`, the
  *   same ones its widget gets), and
  *   stays source when that HTML, read as the browser reads it, holds markup that the browser drops with its text, a
@@ -414,7 +415,10 @@ function elementConstructs(
       if (wrappers[nextWrapper] !== start) tags.push({ start, name: tagName, closing })
       const nextBlock = blocks[firstIndex(blocks, start + 1, (block) => block.start)]
       const acrossBlocks = (nextBlock?.start ?? end) < end
-      if (acrossBlocks || (tagName === 'input' && !closing)) unsure.push(start)
+      if (acrossBlocks) unsure.push(start)
+      // An input the sanitizer drops counts as markup dropped with its text, off the allow-list.
+      if (tagName === 'input' && !closing && dropsInput(html, start, end))
+        tags.push({ start, name: '', closing: false })
       if (tagName !== name) return
       reach(start)
       enterScopes(start)
@@ -475,10 +479,10 @@ function elementConstructs(
 }
 
 /**
- * A construct of one element (`elementConstructs`); `renders` is false when its tags keep it source, and `unsure` is
- * true when the stand-in alone cannot tell that its widget keeps its text: it holds a tag that starts in one block and
- * ends in a later one, where markdown-it may write a quote that ends an attribute value elsewhere, or an `input` start
- * tag, whose `type` the sanitizer checks.
+ * A construct of one element (`elementConstructs`); `renders` is false when its tags keep it source (an `input` the
+ * sanitizer drops among them), and `unsure` is true when the stand-in alone cannot tell that its widget keeps its
+ * text: it holds a tag that starts in one block and ends in a later one, where markdown-it may write a quote that
+ * ends an attribute value elsewhere.
  */
 interface FoundConstruct extends HtmlConstruct {
   renders: boolean
