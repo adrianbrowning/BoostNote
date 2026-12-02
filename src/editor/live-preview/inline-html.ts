@@ -412,9 +412,10 @@ const usedByNote = new WeakMap<KeyedDefinitions, Map<string, KeyedDefinitions>>(
  * definition the source can use changes. markdown-it looks a reference up by a label written between brackets,
  * normalized (`normalizeReference`), and a definition's label holds no unescaped bracket; so the candidates come from
  * the texts between each unescaped `[` and the next unescaped `]` with no unescaped `[` between them, as markdown-it's
- * link rule reads them (`lookedUpLabel`): none for the text of an inline link (`[docs](./docs.md)`), the second label
- * of a full reference link (`[text][label]`), and the text itself otherwise (a shortcut or collapsed reference, an
- * inline link whose `(…)` markdown-it does not read). That is a superset of the labels markdown-it looks up (one in a
+ * link rule reads them (`lookedUpLabels`): none for the text of an inline link (`[docs](./docs.md)`), the second label
+ * of a full reference link (`[text][label]`, and the text too when that label runs past the line or a `|`), and the
+ * text itself otherwise (a shortcut or collapsed reference, an inline link whose `(…)` markdown-it does not read).
+ * That is a superset of the labels markdown-it looks up (one in a
  * code span, a footnote label `^1`, a task box ` `). A source with no `[`, or whose candidates match no definition,
  * gets `NO_DEFINITIONS` with no whole-note read for the first. One pass over `source`; kept per note and source, so
  * the widgets and the check of one pass share it.
@@ -443,14 +444,14 @@ export function usedDefinitions(state: EditorState, source: string): KeyedDefini
       else if (char === ']' && open !== -1) {
         if (lineEnd < at) lineEnd = indexOrEnd(source, '\n', at)
         if (pipe < at) pipe = indexOrEnd(source, '|', at)
-        const written = lookedUpLabel(source, open, at, Math.min(lineEnd, pipe))
+        const written = lookedUpLabels(source, open, at, Math.min(lineEnd, pipe))
         open = -1
-        if (written === undefined) continue
-        const label = normalizeReference(written)
-        const definition = Object.hasOwn(all, label) ? all[label] : undefined
-        if (definition) {
-          references[label] = definition
-          found = true
+        for (const label of written.map(normalizeReference)) {
+          const definition = Object.hasOwn(all, label) ? all[label] : undefined
+          if (definition) {
+            references[label] = definition
+            found = true
+          }
         }
       }
     }
@@ -467,27 +468,30 @@ function indexOrEnd(text: string, needle: string, from: number): number {
 }
 
 /**
- * The label, as written, that markdown-it's link rule may look up for the link text from `open` to `close` (its `[`
- * and `]`) of `source`, or undefined for none, reading an inline link no further than `max`. None when the `(` after
- * it starts an inline link (`readsInlineLink`); the second label when `[label]` (not empty, with no unescaped `[`)
- * follows it, as in `[text][label]`; otherwise the text, as for `[label]`, `[label][]` or an inline link whose `(…)`
- * it does not read. A `max` before markdown-it's end of the inline text only counts more links as not inline.
+ * The labels, as written, that markdown-it's link rule may look up for the link text from `open` to `close` (its `[`
+ * and `]`) of `source`, reading no further than `max` with certainty. None when the `(` after it starts an inline link
+ * (`readsInlineLink`); the second label when `[label]` (not empty, with no unescaped `[`) follows it and ends before
+ * `max`, as in `[text][label]`, and also the text when that label ends after `max`, where markdown-it's inline text may
+ * end first (a blank line, a table cell's `|`); otherwise the text, as for `[label]`, `[label][]` or an inline link
+ * whose `(…)` it does not read. A `max` before markdown-it's end of the inline text only counts more labels.
  */
-function lookedUpLabel(source: string, open: number, close: number, max: number): string | undefined {
+function lookedUpLabels(source: string, open: number, close: number, max: number): string[] {
   const next = source.charAt(close + 1)
-  if (next === '(' && readsInlineLink(source, close + 1, max)) return undefined
+  if (next === '(' && readsInlineLink(source, close + 1, max)) return []
+  const text = source.slice(open + 1, close)
   if (next === '[') {
     for (let at = close + 2; at < source.length; at++) {
       const char = source.charAt(at)
       if (char === '\\') at++
       else if (char === '[') break
       else if (char === ']') {
-        if (at > close + 2) return source.slice(close + 2, at)
-        break
+        if (at === close + 2) break
+        const label = source.slice(close + 2, at)
+        return at < max ? [label] : [text, label]
       }
     }
   }
-  return source.slice(open + 1, close)
+  return [text]
 }
 
 /**

@@ -614,18 +614,22 @@ describe('HTML block widget in a mounted editor', () => {
     },
   )
 
-  it.each(['see [docs]', 'see [docs][]', 'see [docs](javascript:alert)', 'see [text][docs](./a.md)'])(
-    'renders a details widget holding %j again when the definition it looks up changes',
-    (body) => {
-      const doc = `<details>\n<summary>More</summary>\n\n${body}\n\n</details>\n\n[docs]: https://example.com`
-      const mounted = mountEditor(doc)
-      editor = mounted.editor
-      const at = doc.indexOf('example')
-      editor.view.dispatch({ changes: { from: at, insert: 'x' } })
-      const rendered = mounted.parent.querySelector('.cm-lp-html-block details')
-      expect(rendered?.querySelector('a')?.getAttribute('href')).toBe('https://xexample.com')
-    },
-  )
+  it.each([
+    'see [docs]',
+    'see [docs][]',
+    'see [docs](javascript:alert)',
+    'see [text][docs](./a.md)',
+    'see [docs][\n\nr]',
+    '| a |\n| - |\n| [docs][ | r] |',
+  ])('renders a details widget holding %j again when the definition it looks up changes', (body) => {
+    const doc = `<details>\n<summary>More</summary>\n\n${body}\n\n</details>\n\n[docs]: https://example.com`
+    const mounted = mountEditor(doc)
+    editor = mounted.editor
+    const at = doc.indexOf('example')
+    editor.view.dispatch({ changes: { from: at, insert: 'x' } })
+    const rendered = mounted.parent.querySelector('.cm-lp-html-block details')
+    expect(rendered?.querySelector('a')?.getAttribute('href')).toBe('https://xexample.com')
+  })
 
   it('renders an opened details widget again with the new link when a definition it uses changes', () => {
     const doc = '<details>\n<summary>More</summary>\n\n- [ ] [label][R  ]\n\n</details>\n\n[r]: https://example.com'
