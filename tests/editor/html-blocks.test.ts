@@ -320,6 +320,18 @@ describe('HTML block widgets', () => {
     expect(ratio).toBeLessThan(8)
   }, 30_000)
 
+  it('finds the same constructs when openers of several names overlap or stay unclosed after many paragraphs', () => {
+    const filler = 'Some text here.\n\n'.repeat(50)
+    const section = '<section>\n\nin section\n\n</section>'
+    expect(texts(`<div>\n\n${filler}${section}\n\n${filler}<p>\n\nHello\n\n</p>\n\nafter‸`)).toEqual([
+      section,
+      '<p>\n\nHello\n\n</p>',
+    ])
+    expect(texts(`<div>\n\n${filler}<section>\n\nx\n\n</div>\n\n${filler}</section>\n\n${DIV}\n\nafter‸`)).toEqual([
+      DIV,
+    ])
+  })
+
   it('finds the HTML constructs of a note in time that does not grow with the number of opener tag names', () => {
     const names = HTML_POLICY.allowedTags.filter((name) => !VOID_ELEMENTS.has(name) && name !== 'col').slice(0, 64)
     const counts: Record<number, number> = {}
