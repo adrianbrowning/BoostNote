@@ -155,14 +155,16 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  *   markdown-it reads no HTML in as lezer reads it (`readsNoHtml`: a backslash escape, an autolink holding no `<` after
  *   its first, the destination or title of a link or image markdown-it reads as that link or image, not one with a
  *   `javascript:` destination nor a link right after an unescaped `^`, which markdown-it reads as an inline footnote), or such a `<` in the text of a link reference definition that markdown-it does not read as lezer
- *   does (`readsDefinition`), is also rendered as its widget renders
+ *   does (`readsDefinition`), or a self-closing tag line (`SELF_CLOSING_LINE`) that a block starts right below, with no
+ *   blank line between (markdown-it's HTML block runs on to a blank line, so code in a fence, heading, quote or list
+ *   there is HTML to it), is also rendered as its widget renders
  *   it (`fragmentHtml`, with the note's link reference definitions its source can look up, `usedDefinitions`, the
  *   same ones its widget gets), and
  *   stays source when that HTML, read as the browser reads it, holds markup that the browser drops with its text, a
  *   tag off the allow-list, an `input` the sanitizer drops (one whose `type` is not `checkbox`), or a note tag left
  *   unmatched by the rules of the inner tags above (`dropsText`). A matched construct whose HTML holds none of these
  *   renders, such as `<p>\n<b title="x` … `## Head` … `</b></p>`. The constructs inside one kept source this way stay
- *   source with it. A construct with neither is not rendered for its check (a `<` before a space, as in `1 < 2`, is
+ *   source with it. A construct with none of these is not rendered for its check (a `<` before a space, as in `1 < 2`, is
  *   no markup in either parser), so typing inside it renders nothing with markdown-it until its widget shows.
  *
  * Every pass takes time linear in the note length, plus binary searches (O(n log n) at worst): one iterative walk of
@@ -610,7 +612,9 @@ interface StandIn {
    * lowercase declaration `<!doctype x>`, a comment in a subscript run, an autolink that lezer reads over a comment, a
    * comment in the title of a link or image whose destination markdown-it refuses, or of a link right after an
    * unescaped `^`, which markdown-it reads as an inline footnote). A link reference definition that holds such
-   * a `<` and that markdown-it does not read as lezer does (`readsDefinition`) adds one offset, where it would be.
+   * a `<` and that markdown-it does not read as lezer does (`readsDefinition`) adds one offset, where it would be, and
+   * so does a self-closing tag line paragraph that another block starts right below (no blank line between), at the
+   * start of that block: markdown-it reads that block as part of the paragraph's HTML block, code and all.
    */
   textMarkup: number[]
 }
@@ -685,6 +689,12 @@ function standInHtml(state: EditorState): StandIn {
       if (htmlParagraph || HTML_NODES[node.name]) {
         html += source.slice(node.from, node.to)
         at = node.to
+        // markdown-it's HTML block runs on to a blank line, through the blocks that lezer starts on the next line
+        // (a fence, heading, quote or list), so code there may be HTML to it: the construct gets the rendered check.
+        const last = doc.lineAt(node.to)
+        if (htmlParagraph && last.number < doc.lines && doc.line(last.number + 1).text.trim() !== '') {
+          textMarkup.push(html.length + 1)
+        }
         return false
       }
       const kind = HTML_SCOPES[node.name]

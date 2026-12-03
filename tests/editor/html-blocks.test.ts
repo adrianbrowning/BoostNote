@@ -258,6 +258,24 @@ describe('HTML block widgets', () => {
     expect(widgets(`${block}\n\nend‸`).filter((item) => item.widget instanceof HtmlBlockWidget)).toEqual([])
   })
 
+  it.each([
+    '```html\n<!-- note -->\n```',
+    '# Head `<!-- note -->`',
+    '> quote `<!-- note -->`',
+    '- item `<!-- note -->`',
+  ])(
+    'keeps as source a details construct whose self-closing tag line is directly followed by a block markdown-it reads as part of its HTML block: %j',
+    (next) => {
+      const details = `<details>\n<summary>S</summary>\n\n<img src="a.png" />\n${next}\n\n</details>`
+      expect(widgets(`${details}\n\nend‸`).filter((item) => item.widget instanceof HtmlBlockWidget)).toEqual([])
+    },
+  )
+
+  it('renders a details construct whose self-closing tag line is directly followed by a fence that holds no markup', () => {
+    const details = '<details>\n<summary>S</summary>\n\n<img src="a.png" />\n```\ncode\n```\n\n</details>'
+    expect(texts(`${details}\n\nend‸`)).toEqual([details])
+  })
+
   it('renders a construct whose text holds a < that starts no markup', () => {
     const doc = '<div>\n\n**bold** and 1 < 2\n\n</div>'
     expect(texts(`${doc}\n\nafter‸`)).toEqual([doc])
