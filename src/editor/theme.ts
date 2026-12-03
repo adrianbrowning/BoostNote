@@ -219,9 +219,9 @@ const baseTheme = EditorView.baseTheme({
     overflowWrap: 'normal',
     wordBreak: 'normal',
   },
-  // One vertical margin for every block of a details body, as in the reader pane; the first one's sets it off from
-  // the summary.
-  '.cm-lp-html-block details > :is(p, ul, ol, table, blockquote, pre.code-block, .math-block)': { margin: '0.5em 0' },
+  // One vertical margin for every block of a details body (headings and rules too), as in the reader pane; the first
+  // one's sets it off from the summary. It is sized by the editor font, so a heading's own font size does not widen it.
+  '.cm-lp-html-block details > :not(summary)': { margin: 'calc(0.5 * var(--editor-font-size, 16px)) 0' },
   '.cm-lp-html-block th, .cm-lp-html-block td': { border: '1px solid var(--lp-border)', padding: '4px 10px' },
   '.cm-lp-html-block th': { backgroundColor: 'var(--lp-code-bg)', fontWeight: '600' },
   '.cm-lp-html-block blockquote': {

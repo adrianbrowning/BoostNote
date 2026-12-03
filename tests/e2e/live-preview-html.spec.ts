@@ -167,7 +167,7 @@ test.describe('an HTML block', () => {
 
 test.describe('HTML widget layout', () => {
   const SPACED =
-    '<details open>\n<summary>Spacing</summary>\n\nFirst paragraph.\n\n| a |\n| - |\n| b |\n\n> A quote.\n\n- An item\n\n</details>'
+    '<details open>\n<summary>Spacing</summary>\n\nFirst paragraph.\n\n| a |\n| - |\n| b |\n\n> A quote.\n\n- An item\n\n## Heading\n\n## Next\n\n#### Sub\n\nLast paragraph.\n\n---\n\nEnd.\n\n</details>'
   const WIDE = `<table><tr><td>${'wide'.repeat(200)}</td></tr></table>`
   test.use({ files: { 'layout.md': `Intro paragraph.\n\n${SPACED}\n\n${WIDE}\n\nAfter paragraph.\n` } })
 
@@ -183,8 +183,8 @@ test.describe('HTML widget layout', () => {
         return Math.round(child.getBoundingClientRect().top - before.getBoundingClientRect().bottom)
       })
     })
-    // summary → p, then p → table → blockquote → ul.
-    expect(gaps).toHaveLength(4)
+    // summary → p, then p → table → blockquote → ul → h2 → h2 → h4 → p → hr → p.
+    expect(gaps).toHaveLength(10)
     const [belowSummary, ...between] = gaps as [number, ...number[]]
     expect(belowSummary).toBeGreaterThanOrEqual(4)
     expect(between[0]).toBeGreaterThanOrEqual(8)
