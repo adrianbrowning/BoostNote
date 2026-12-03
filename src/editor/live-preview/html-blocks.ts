@@ -6,7 +6,14 @@ import { decodeHTMLAttribute } from 'entities'
 import { HTML_POLICY } from '../../shared/html-policy.ts'
 import { definitionTarget, type FragmentHtml, fragmentHtml, normalizeReference } from '../render/fragment.ts'
 import { keepsInput } from '../render/sanitize.ts'
-import { noteDefinitions, readsNoHtml, SELF_CLOSING_LINE, usedDefinitions, VOID_ELEMENTS } from './inline-html.ts'
+import {
+  noteDefinitions,
+  readsNoHtml,
+  SELF_CLOSING_LINE,
+  selfClosingRunEnd,
+  usedDefinitions,
+  VOID_ELEMENTS,
+} from './inline-html.ts'
 import { perState, perTree } from './memo.ts'
 import { selectionTouches } from './selection.ts'
 
@@ -155,9 +162,10 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  *   markdown-it reads no HTML in as lezer reads it (`readsNoHtml`: a backslash escape, an autolink holding no `<` after
  *   its first, the destination or title of a link or image markdown-it reads as that link or image, not one with a
  *   `javascript:` destination nor a link right after an unescaped `^`, which markdown-it reads as an inline footnote), or such a `<` in the text of a link reference definition that markdown-it does not read as lezer
- *   does (`readsDefinition`), or a self-closing tag line (`SELF_CLOSING_LINE`) that a block starts right below, with no
- *   blank line between (markdown-it's HTML block runs on to a blank line, so code in a fence, heading, quote or list
- *   there is HTML to it), is also rendered as its widget renders
+ *   does (`readsDefinition`), or a self-closing tag line (`SELF_CLOSING_LINE`) whose HTML block in markdown-it, which
+ *   runs on to the first blank line below it (`selfClosingRunEnd`), holds a block that lezer does not read as an HTML
+ *   block ending there too (code in a fence, heading, quote or list there is HTML to markdown-it, and what follows
+ *   that blank line in a `<pre` block holding it is Markdown to markdown-it), is also rendered as its widget renders
  *   it (`fragmentHtml`, with the note's link reference definitions its source can look up, `usedDefinitions`, the
  *   same ones its widget gets), and
  *   stays source when that HTML, read as the browser reads it, holds markup that the browser drops with its text, a
@@ -613,8 +621,10 @@ interface StandIn {
    * comment in the title of a link or image whose destination markdown-it refuses, or of a link right after an
    * unescaped `^`, which markdown-it reads as an inline footnote). A link reference definition that holds such
    * a `<` and that markdown-it does not read as lezer does (`readsDefinition`) adds one offset, where it would be, and
-   * so does a self-closing tag line paragraph that another block starts right below (no blank line between), at the
-   * start of that block: markdown-it reads that block as part of the paragraph's HTML block, code and all.
+   * so does each block that starts in the HTML block markdown-it reads from a self-closing tag line paragraph, from
+   * that line to the first blank line below it (`selfClosingRunEnd`), at the start of that block, unless lezer reads
+   * that block as an HTML block that ends there too: markdown-it reads that block as part of the paragraph's HTML
+   * block, code and all, and what follows the blank line as Markdown, though a lezer block may run on through it.
    */
   textMarkup: number[]
 }
@@ -640,10 +650,10 @@ function standInHtml(state: EditorState): StandIn {
   /** Nodes entered and not yet left, the Document left out. */
   let level = 0
   /**
-   * Whether the last top-level block was written raw and markdown-it's HTML block that a self-closing tag line starts
-   * runs on into the next line, so the next block lezer walks as Markdown may be HTML to markdown-it.
+   * The end of the HTML block that markdown-it reads from the last self-closing tag line paragraph
+   * (`selfClosingRunEnd`), or -1 for none: a top-level block that starts up to there may be HTML to markdown-it.
    */
-  let htmlRun = false
+  let runEnd = -1
   const read = (from: number, to: number) => source.slice(from, to)
   /**
    * Writes the source up to `to` as text; `code` when it is the content of a `TEXT_NODES` node or of one that
@@ -673,11 +683,13 @@ function standInHtml(state: EditorState): StandIn {
       if (level > 0) text(node.from)
       if (node.name === 'LinkReference') {
         // markdown-it writes no HTML for a definition it reads; one it refuses becomes a paragraph, HTML and all.
-        // A definition on the line after a self-closing tag line's run is part of markdown-it's HTML block.
-        if (htmlRun || (/<[A-Za-z!?/]/.test(read(node.from, node.to)) && !readsDefinition(state, node, read))) {
+        // A definition in a self-closing tag line's HTML block is part of that block to markdown-it.
+        if (
+          node.from <= runEnd ||
+          (/<[A-Za-z!?/]/.test(read(node.from, node.to)) && !readsDefinition(state, node, read))
+        ) {
           textMarkup.push(html.length)
         }
-        htmlRun = false
         at = node.to
         return false
       }
@@ -692,20 +704,19 @@ function standInHtml(state: EditorState): StandIn {
           SELF_CLOSING_LINE.test(source.slice(node.from, doc.lineAt(node.from).to))
         const htmlBlock = htmlParagraph || node.name === 'HTMLBlock'
         blocks.push({ start: html.length, htmlBlock, from: doc.lineAt(node.from).from, to: doc.lineAt(node.to).to })
-        // markdown-it's HTML block runs on to a blank line, through the blocks that lezer starts on the next line
-        // (a fence, heading, quote or list), so code there may be HTML to it: the construct gets the rendered check.
-        // An HTML block there is written raw already, as markdown-it reads it, so the run goes on through it.
-        if (htmlRun && !htmlParagraph && !HTML_NODES[node.name]) textMarkup.push(html.length)
-        if (!htmlParagraph && !HTML_NODES[node.name]) htmlRun = false
+        // markdown-it's HTML block from a self-closing tag line runs on to a blank line, through every block that
+        // lezer starts there (a fence, heading, quote or list), so code there may be HTML to it: the construct gets
+        // the rendered check. Only an HTML block that ends before that blank line is written raw as markdown-it reads
+        // it; one that runs on through it (a `<pre` holding a blank line) is Markdown to markdown-it after the blank.
+        if (node.from <= runEnd) {
+          if (!(htmlParagraph || HTML_NODES[node.name]) || node.to > runEnd) textMarkup.push(html.length)
+        } else {
+          runEnd = htmlParagraph ? selfClosingRunEnd(doc, node.from) : -1
+        }
       }
       if (htmlParagraph || HTML_NODES[node.name]) {
         html += source.slice(node.from, node.to)
         at = node.to
-        const last = doc.lineAt(node.to)
-        if (level === 0) {
-          htmlRun =
-            (htmlParagraph || htmlRun) && last.number < doc.lines && doc.line(last.number + 1).text.trim() !== ''
-        }
         return false
       }
       const kind = HTML_SCOPES[node.name]

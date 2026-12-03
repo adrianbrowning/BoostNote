@@ -18,11 +18,12 @@ import { selectionTouches } from './selection.ts'
 /**
  * The inline HTML spans of the note's top-level paragraphs and headings, in document order (`blockInlineSpans`). A
  * block whose source holds no `<` holds no tag, so it is skipped without a walk of its inline tree. A paragraph whose
- * first line is one start tag ending in `/>` (`SELF_CLOSING_LINE`) is an HTML block to markdown-it, which runs on to a
- * blank line through the blocks that lezer starts on the lines right below it (a fence, a heading), so that paragraph
- * and those blocks hold no span whether its construct renders or stays source, and a source-kept one shows its tags as
- * source. A block whose source the pass before also held takes its spans from there (`lastSpans`) when it holds no tag
- * pair, or when the
+ * first line is one start tag ending in `/>` (`SELF_CLOSING_LINE`) is an HTML block to markdown-it, which runs from
+ * that line to the first blank line below it (`selfClosingRunEnd`) through every block that lezer starts there (a
+ * fence, a heading), so that paragraph and those blocks hold no span whether its construct renders or stays source,
+ * and a source-kept one shows its tags as source. A block that starts after that blank line is Markdown to markdown-it
+ * again, even when a lezer block ran on through the blank line. A block whose source the pass before also held takes
+ * its spans from there (`lastSpans`) when it holds no tag pair, or when the
  * note's link reference and footnote definitions are unchanged, so an edit outside a definition walks only the blocks
  * it changed. Spans and readings come only from the pass just before: a keystroke that changes which blocks the note
  * holds (closing a code fence above paragraphs) walks and reads each block it brings back. The spans depend only on the
@@ -36,23 +37,17 @@ export const inlineHtmlSpans: (state: EditorState) => readonly InlineSpan[] = pe
   const readings = new Map<string, BlockReading>()
   const blocks = new Map<string, BlockSpans>()
   const cursor = syntaxTree(state).cursor()
-  /** The last line of the blocks markdown-it reads as one HTML block from a self-closing line, or -1 for none. */
-  let htmlRunLine = -1
+  /** The end of the HTML block markdown-it reads from a self-closing line (`selfClosingRunEnd`), or -1 for none. */
+  let runEnd = -1
   if (cursor.firstChild()) {
     do {
-      if (htmlRunLine !== -1) {
-        if (state.doc.lineAt(cursor.from).number === htmlRunLine + 1) {
-          htmlRunLine = state.doc.lineAt(cursor.to).number
-          continue
-        }
-        htmlRunLine = -1
-      }
+      if (cursor.from <= runEnd) continue
       if (!INLINE_HTML_PARENTS[cursor.name]) continue
       const text = state.doc.sliceString(cursor.from, cursor.to)
       if (!text.includes('<')) continue
-      // markdown-it reads such a paragraph, and the blocks right below it, as an HTML block (`htmlConstructs`).
+      // markdown-it reads such a paragraph, and the blocks below it up to a blank line, as an HTML block.
       if (cursor.name === 'Paragraph' && SELF_CLOSING_LINE.test(text.slice(0, text.indexOf('\n') >>> 0))) {
-        htmlRunLine = state.doc.lineAt(cursor.to).number
+        runEnd = selfClosingRunEnd(state.doc, cursor.from)
         continue
       }
       let held = blocks.get(text) ?? lastSpans.get(text)
@@ -84,6 +79,23 @@ export const revealedInlineSpans: (state: EditorState) => readonly InlineSpan[] 
  */
 export const SELF_CLOSING_LINE =
   /^<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][A-Za-z0-9:._-]*(?:\s*=\s*(?:[^"'=<>`\s]+|'[^']*'|"[^"]*"))?)*\s*\/>\s*$/
+
+/**
+ * The end of the HTML block that markdown-it reads from the self-closing tag line (`SELF_CLOSING_LINE`) at `from`: the
+ * end of the line before the first blank line below it (a line of only spaces or tabs, as markdown-it's `isEmpty`
+ * reads it), or the end of the document. Every block that lezer starts up to there is part of that HTML block to
+ * markdown-it, whatever lezer reads it as; what follows the blank line is Markdown to markdown-it again, even inside a
+ * lezer block that runs on through it.
+ */
+export function selfClosingRunEnd(doc: Text, from: number): number {
+  let line = doc.lineAt(from)
+  while (line.number < doc.lines) {
+    const next = doc.line(line.number + 1)
+    if (/^[ \t]*$/.test(next.text)) break
+    line = next
+  }
+  return line.to
+}
 
 /** Top-level blocks whose inline HTML renders: paragraphs and headings. */
 const INLINE_HTML_PARENTS: Record<string, true> = {

@@ -263,6 +263,8 @@ describe('HTML block widgets', () => {
     '# Head `<!-- note -->`',
     '> quote `<!-- note -->`',
     '- item `<!-- note -->`',
+    '<pre>x</pre>\n```html\n<!-- note -->\n```',
+    '<pre title="a\n\n[b](c) <!-- note --> ">\n</pre>',
   ])(
     'keeps as source a details construct whose self-closing tag line is directly followed by a block markdown-it reads as part of its HTML block: %j',
     (next) => {
@@ -270,6 +272,12 @@ describe('HTML block widgets', () => {
       expect(widgets(`${details}\n\nend‸`).filter((item) => item.widget instanceof HtmlBlockWidget)).toEqual([])
     },
   )
+
+  it('keeps as source a div construct whose self-closing tag line is followed by an HTML block holding a blank line', () => {
+    const div =
+      '<div align="center">\n\n<img src="a.png" />\n<pre title="a\n\n[b](c) <!-- note --> ">\n</pre>\n\n</div>'
+    expect(widgets(`${div}\n\nend‸`).filter((item) => item.widget instanceof HtmlBlockWidget)).toEqual([])
+  })
 
   it('renders a details construct whose self-closing tag line is directly followed by a fence that holds no markup', () => {
     const details = '<details>\n<summary>S</summary>\n\n<img src="a.png" />\n```\ncode\n```\n\n</details>'
@@ -284,6 +292,12 @@ describe('HTML block widgets', () => {
     expect(inlineHtmlSpans(state)).toEqual([])
     const apart = markdownState(`${doc.replace('\n# ', '\n\n# ')}\n\nafter‸`).update({}).state
     expect(inlineHtmlSpans(apart)).toHaveLength(1)
+  })
+
+  it('builds the inline span of a block after the blank line that ends a self-closing line’s HTML block inside a lezer <pre block', () => {
+    // markdown-it's HTML block ends at the blank line inside the lezer `<pre` block; the heading below is Markdown.
+    const doc = '<img src="a.png" />\n<pre title="a\n\nb">\n</pre>\n# <kbd>placeholder</kbd>'
+    expect(inlineHtmlSpans(markdownState(`${doc}\n\nafter‸`).update({}).state)).toHaveLength(1)
   })
 
   it('renders a construct whose text holds a < that starts no markup', () => {
@@ -541,6 +555,10 @@ describe('HTML block widgets', () => {
   it.each([
     ['an HTML block directly', '<div align="center">\n\ntyping here\n\n<img src="placeholder.png" />\n</div>\n\nafter'],
     ['a blank line', '<div align="center">\n\n<img src="placeholder.png" />\n\ntyping here\n\n</div>\n\nafter'],
+    [
+      'a one-line HTML block',
+      '<div align="center">\n\ntyping here\n\n<img src="placeholder.png" />\n<pre>x</pre>\n\n</div>\n\nafter',
+    ],
   ])(
     'renders no construct with markdown-it for its check while typing inside one whose self-closing tag line %s follows',
     (_, doc) => {
