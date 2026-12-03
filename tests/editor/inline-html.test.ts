@@ -385,6 +385,20 @@ describe('inline HTML widgets', () => {
     expect(ratio).toBeLessThan(8)
   })
 
+  it('keeps each inline HTML widget it built on a selection-only change, and leaves out the one the cursor enters', () => {
+    const state = markdownState('Press <kbd>K</kbd> and <b>b</b> now\n\nnext‸').update({}).state
+    const spanWidgets = (current: EditorState) =>
+      decorationList(buildPreviewWidgets(current)).map((range) => ({
+        text: current.sliceDoc(range.from, range.to),
+        widget: range.value.spec.widget as unknown,
+      }))
+    const [kbd, bold] = spanWidgets(state)
+    expect([kbd?.text, bold?.text]).toEqual(['<kbd>K</kbd>', '<b>b</b>'])
+    const moved = state.update({ selection: { anchor: 'Press <kbd>K</kbd> and <b'.length } }).state
+    expect(spanWidgets(moved)).toEqual([kbd])
+    expect(spanWidgets(moved)[0]?.widget).toBe(kbd?.widget)
+  })
+
   it('rebuilds after a selection-only change at about the cost of as many math widgets, as it scans no block again', () => {
     const block = 'Text <b>x</b> and <i>y <kbd>K</kbd></i> then <span>s</span> <sub>2</sub> end'
     const note = (text: string) => `${Array.from({ length: 2000 }, (_, i) => `${text} ${i}`).join('\n\n')}\n\n‸`

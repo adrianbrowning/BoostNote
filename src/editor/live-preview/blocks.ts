@@ -8,6 +8,7 @@ import { editorHost, editorTheme } from '../config.ts'
 import { isInlineImage, linkDestination, renderInlineMarkdown } from '../render/inline.ts'
 import { htmlConstructs, revealedConstructs } from './html-blocks.ts'
 import { inlineHtmlSpans, revealedInlineSpans, usedDefinitions } from './inline-html.ts'
+import { perTree } from './memo.ts'
 import { rangeHolding } from './ranges.ts'
 import { editorFocused, selectionTouches } from './selection.ts'
 import {
@@ -70,17 +71,10 @@ export function buildPreviewWidgets(state: EditorState): DecorationSet {
   const revealedConstructAt = rangeHolding(revealedConstructs(state))
   /** End of the last HTML construct entered: nodes before it are under its widget or its revealed source. */
   let widgetEnd = -1
-  const spans = inlineHtmlSpans(state)
   const revealedSpanAt = rangeHolding(revealedInlineSpans(state))
-  const spanConstruct = rangeHolding(constructs)
-  for (const span of spans) {
-    if (revealedSpanAt(span) || spanConstruct(span)) continue
-    const source = doc.sliceString(span.from, span.to)
-    const widget = new InlineHtmlWidget(source, host.resolveAssetUrl, span.linkify, span.lineBreaks, span.trailingBreak)
-    decorations.push(Decoration.replace({ widget }).range(span.from, span.to))
-  }
+  for (const range of spanWidgets(state, host.resolveAssetUrl)) if (!revealedSpanAt(range)) decorations.push(range)
   /** Nodes inside a span are under its widget or, while the selection touches it, its exact source. */
-  const spanAt = rangeHolding(spans)
+  const spanAt = rangeHolding(inlineHtmlSpans(state))
 
   syntaxTree(state).iterate({
     enter(ref) {
@@ -168,6 +162,34 @@ export function buildPreviewWidgets(state: EditorState): DecorationSet {
   })
 
   return Decoration.set(decorations, true)
+}
+
+/** The widgets of the last `spanWidgets` call for a tree, with the asset resolver they were built with. */
+interface SpanWidgets {
+  resolveAssetUrl?: (relPath: string) => string
+  ranges: Range<Decoration>[]
+}
+
+const spanWidgetsPerTree = perTree((): SpanWidgets => ({ ranges: [] }))
+
+/**
+ * The widget of each inline HTML span (`inlineHtmlSpans`) outside an HTML construct (`htmlConstructs`), over the span,
+ * in document order. Kept per tree with the asset resolver they were built with, so a selection-only change builds no
+ * inline widget again: `buildPreviewWidgets` only leaves out the spans the selection reveals.
+ */
+function spanWidgets(state: EditorState, resolveAssetUrl: (relPath: string) => string): readonly Range<Decoration>[] {
+  const kept = spanWidgetsPerTree(state)
+  if (kept.resolveAssetUrl === resolveAssetUrl) return kept.ranges
+  const spanConstruct = rangeHolding(htmlConstructs(state))
+  kept.ranges = []
+  for (const span of inlineHtmlSpans(state)) {
+    if (spanConstruct(span)) continue
+    const source = state.sliceDoc(span.from, span.to)
+    const widget = new InlineHtmlWidget(source, resolveAssetUrl, span.linkify, span.lineBreaks, span.trailingBreak)
+    kept.ranges.push(Decoration.replace({ widget }).range(span.from, span.to))
+  }
+  kept.resolveAssetUrl = resolveAssetUrl
+  return kept.ranges
 }
 
 interface ParsedImage {
