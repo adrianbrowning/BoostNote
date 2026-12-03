@@ -266,6 +266,9 @@ describe('HTML block widgets', () => {
     '<div>\n\n[^1]: note\n<b>x\n\nbold</b> here\n\n</div>',
     '<div>\n\ntext\n[^1]: <b>note\n\nbold</b> here\n\n</div>',
     '<div>\n\n> [^1]: <b>note\n\nbold</b> here\n\n</div>',
+    '<div>\n\n- [^1]: <b>note\n\nbold</b> here\n\n</div>',
+    '<div>\n\n1. [^1]: <b>note\n\nbold</b> here\n\n</div>',
+    '<div>\n\n[^a\tb]: <b>note\n\nbold</b> here\n\n</div>',
     '<div>\n\n^[a <b>] x</b>\n\n</div>',
   ])('keeps as source a construct holding a tag that markdown-it writes as text or out of place: %j', (block) => {
     expect(widgets(`${block}\n\nend‸`).filter((item) => item.widget instanceof HtmlBlockWidget)).toEqual([])

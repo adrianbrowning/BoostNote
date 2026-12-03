@@ -43,10 +43,11 @@ const TEXT_NODES: Record<string, true> = {
 }
 /**
  * A footnote that markdown-it-footnote moves out of place: an inline footnote `^[…]`, or a line that starts a footnote
- * definition `[^label]:` (after the spaces and quote marks of a quote or list). Its content goes to the footnotes section
- * at the end of the fragment (a definition nothing refers to is dropped), so tags in it are not where lezer reads them.
+ * definition `[^label]:` (after the spaces, quote marks and list markers of a quote or list; a label holds no space or
+ * line break, as markdown-it-footnote reads it). Its content goes to the footnotes section at the end of the fragment
+ * (a definition nothing refers to is dropped), so tags in it are not where lezer reads them.
  */
-const FOOTNOTE = /\^\[|(?:^|\n)[ \t>]*\[\^[^\]\s]+\]:/
+const FOOTNOTE = /\^\[|(?:^|\n)(?:[ \t>]|[-+*][ \t]|\d+[.)][ \t])*\[\^[^\] \n]+\]:/
 /** Nodes that markdown-it writes with a quoted attribute: targets, heading ids, code classes, checkboxes, KaTeX. */
 const QUOTED_MARKUP: Record<string, true> = {
   Link: true,
@@ -169,7 +170,7 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  *   where lezer reads it in place. So a
  *   construct that would render by the rules above and holds a tag that starts in one block and ends in a later one,
  *   a footnote (`FOOTNOTE`: an inline `^[…]` in a top-level block other than HTML or code, or a definition
- *   `[^label]:` at a line start there or read by lezer as a link reference definition),
+ *   `[^label]:` at a line start there, after any quote marks and list markers, or read by lezer as a link reference definition),
  *   or a `<` of text that a letter, `!`, `?` or `/` follows (`unsure`), outside code (`TEXT_NODES`) and outside what
  *   markdown-it reads no HTML in as lezer reads it (`readsNoHtml`: a backslash escape, an autolink holding no `<` after
  *   its first, the destination or title of a link or image markdown-it reads as that link or image, not one with a
