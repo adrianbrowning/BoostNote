@@ -578,18 +578,19 @@ function footnoteReachMarkup(source: string): number[] {
       continue
     }
     // From the line that holds the later of the definition and the end of the reach before (see above).
-    let line = source.lastIndexOf('\n', Math.max(start + match[0].length - 1, covered) - 1) + 1
-    let end = lineEnd(line)
+    let end = lineEnd(source.lastIndexOf('\n', Math.max(start + match[0].length - 1, covered) - 1) + 1)
     while (end < source.length) {
       const next = end + 1
       const nextEnd = lineEnd(next)
       if (blank(next, nextEnd)) {
+        // The whole run of blank lines at once, so each is read once.
         let after = nextEnd + 1
         while (after < source.length && blank(after, lineEnd(after))) after = lineEnd(after) + 1
         if (after >= source.length || indent(after) < 4) break
+        end = after - 1
+      } else {
+        end = nextEnd
       }
-      line = next
-      end = nextEnd
     }
     collect(start, end)
   }
