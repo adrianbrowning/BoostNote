@@ -606,6 +606,16 @@ describe('HTML block widgets', () => {
       'only its summary, before a definition markdown-it refuses, holding a comment',
       '<details>\n<summary>Placeholder</summary>\n\ntyping here\n\n</details>\n\n[a]: javascript:x "<!--hidden-->"\n\n## Next',
     ],
+    ['an inline footnote beside an unrelated tag pair', '<div>\n\n<b>x</b>\n\ntyping here^[note].\n\n</div>\n\nafter'],
+    [
+      'a footnote reference beside a tag pair, with its definition',
+      '<details>\n<summary>S</summary>\n\nPress <kbd>K</kbd>[^1] typing here\n\n[^1]: A note.\n\n</details>\n\nafter',
+    ],
+    ['an inline footnote beside a code span holding a tag', '<div>\n\n`<x>` typing here^[note].\n\n</div>\n\nafter'],
+    [
+      'only its summary, after a definition that starts the note and holds a comment',
+      '[a]: javascript:x "<!--c-->"\n\n<details>\n<summary>S</summary>\n\ntyping here\n\n</details>\n\nafter',
+    ],
   ])(
     'renders no construct with markdown-it for its check while typing inside one holding %s with no HTML',
     (_, doc) => {

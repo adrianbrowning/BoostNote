@@ -46,7 +46,7 @@ const TEXT_NODES: Record<string, true> = {
  * definition `[^label]:` (after the spaces, quote marks and list markers of a quote or list; a label holds no space or
  * line break, as markdown-it-footnote reads it). Its content goes to the footnotes section at the end of the fragment
  * (a definition nothing refers to is dropped), so tags in it are not where lezer reads them: a construct whose text
- * holds one beside other markup gets the rendered check (`footnoteMayMoveMarkup`).
+ * holds markup in a footnote's reach gets the rendered check (`footnoteReachMarkup`).
  */
 const FOOTNOTE = /\^\[|(?:^|\n)(?:[ \t>]|[-+*][ \t]|\d+[.)][ \t])*\[\^[^\] \n]+\]:/
 /** Nodes that markdown-it writes with a quoted attribute: targets, heading ids, code classes, checkboxes, KaTeX. */
@@ -173,9 +173,9 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  *   construct that would render by the rules above and holds a tag that starts in one block and ends in a later one,
  *   a footnote (`FOOTNOTE`: an inline `^[…]` in a top-level block other than HTML or code, or a definition
  *   `[^label]:` at a line start there, after any quote marks and list markers, or read by lezer as a link reference
- *   definition) whose construct's text as written also holds a `<` that a letter, `!`, `?` or `/` follows, other than
- *   its own start tag, its last end tag and a `<details>`'s first summary pair before the first footnote
- *   (`footnoteMayMoveMarkup`; read in the
+ *   definition) whose construct's text as written also holds, in a footnote's reach (an inline footnote's bracketed
+ *   span; a definition's lines up to a blank line followed by a line indented less than 4 columns), a `<` that a
+ *   letter, `!`, `?` or `/` follows (`footnoteReachMarkup`; read in the
  *   raw text, as markdown-it-footnote reads a definition on through lines lezer reads as code),
  *   or a `<` of text that a letter, `!`, `?` or `/` follows (`unsure`), outside code (`TEXT_NODES`) and outside what
  *   markdown-it reads no HTML in as lezer reads it (`readsNoHtml`: a backslash escape, an autolink holding no `<` after
@@ -359,7 +359,7 @@ function nameTagStarts(html: string, names: ReadonlySet<string>): Map<string, nu
  * (`matchedTagRanges`) does not render.
  */
 function elementConstructs(
-  { source, html, blocks, scopes, wrappers, textMarkup, footnotes }: StandIn,
+  { html, blocks, scopes, wrappers, textMarkup, footnotes, footnoteMarkup }: StandIn,
   restarts: readonly number[],
   name: string,
   tagStarts: readonly number[],
@@ -516,37 +516,84 @@ function elementConstructs(
     const unsureTag = unsure[firstIndex(unsure, start, (at) => at)] ?? Number.POSITIVE_INFINITY
     const markup = textMarkup[firstIndex(textMarkup, start, (at) => at)] ?? Number.POSITIVE_INFINITY
     const footnote = footnotes[firstIndex(footnotes, start, (at) => at)] ?? Number.POSITIVE_INFINITY
-    const unsureNow =
-      unsureTag < after || markup < after || (footnote < after && footnoteMayMoveMarkup(source.slice(from, end), name))
+    const reachMarkup = footnoteMarkup[firstIndex(footnoteMarkup, from, (at) => at)] ?? Number.POSITIVE_INFINITY
+    const unsureNow = unsureTag < after || markup < after || (footnote < after && reachMarkup < end)
     constructs.push({ from, to: end, renders: matched(firstTag, endTag), unsure: unsureNow })
   }
   return constructs
 }
 
 /**
- * Whether `text`, a construct of the element `name` as written, holds a footnote (`FOOTNOTE`) and markup that the
- * footnote may carry out of place: a `<` that a letter, `!`, `?` or `/` follows, other than the construct's own
- * start tag (its first), its last end tag of `name` and, for `details`, its first `<summary` and the first `</summary`
- * after it when both come before the first footnote (a summary pair in a footnote's text moves with it). The raw text
- * is read, not lezer's reading of it, as markdown-it-footnote reads a definition on through lazy lines and lines
- * indented 4 or more columns after a blank line, which lezer may read as code or as other blocks; a `<` in code or a
- * code span counts too, which is safe. A footnote with no such markup moves no tag, so a construct holding one needs
- * no rendered check, and a definition outside the construct is not counted.
+ * Where each `<` that a letter, `!`, `?` or `/` follows lies in the reach of a footnote (`FOOTNOTE`) in `source`, as
+ * written, ascending: markup that markdown-it-footnote may carry out of place. An inline `^[…]` reaches over its
+ * bracketed span, to its matching `]`, else to the end of its paragraph (a blank line). A definition `[^label]:`
+ * reaches from its line through the following lines up to a blank line followed by a line indented less than 4
+ * columns, as markdown-it-footnote reads a definition on through lazy lines and lines indented 4 or more columns
+ * after a blank line, which lezer may read as code or as other blocks; a `<` in code or a code span counts too, which
+ * is safe. A plain reference `[^1]` moves nothing, so markup outside every reach, a construct's own tags included,
+ * does not count. One pass over the text: a reach that starts inside an earlier one is scanned from that one's end.
  */
-function footnoteMayMoveMarkup(text: string, name: string): boolean {
-  const footnote = FOOTNOTE.exec(text)?.index
-  if (footnote === undefined) return false
-  const markup = Array.from(text.matchAll(/<[A-Za-z!?/]/g), (match) => match.index)
-  const endTagOf = (at: number, tag: string) => text.charAt(at + 1) === '/' && isTagNameAt(text, at + 2, tag)
-  const own = new Set(markup.slice(0, 1))
-  const closer = VOID_ELEMENTS.has(name) ? undefined : markup.findLast((at) => endTagOf(at, name))
-  if (closer !== undefined) own.add(closer)
-  if (name === 'details') {
-    const summary = markup.find((at) => at > (markup[0] ?? 0) && isTagNameAt(text, at + 1, 'summary'))
-    const summaryEnd = summary === undefined ? undefined : markup.find((at) => at > summary && endTagOf(at, 'summary'))
-    if (summary !== undefined && summaryEnd !== undefined && summaryEnd < footnote) own.add(summary).add(summaryEnd)
+function footnoteReachMarkup(source: string): number[] {
+  const markup: number[] = []
+  /** Where the markup before is collected. */
+  let covered = 0
+  const collect = (from: number, to: number) => {
+    for (
+      let at = source.indexOf('<', Math.max(from, covered));
+      at !== -1 && at < to;
+      at = source.indexOf('<', at + 1)
+    ) {
+      if (/^[A-Za-z!?/]$/.test(source.charAt(at + 1))) markup.push(at)
+    }
+    covered = Math.max(covered, to)
   }
-  return markup.length > own.size
+  const lineEnd = (at: number) => {
+    const end = source.indexOf('\n', at)
+    return end === -1 ? source.length : end
+  }
+  const blank = (from: number, to: number) => /^[ \t]*$/.test(source.slice(from, to))
+  const indent = (from: number) => {
+    let column = 0
+    for (let at = from; ; at++) {
+      const char = source.charAt(at)
+      if (char === ' ') column++
+      else if (char === '\t') column += 4 - (column % 4)
+      else return column
+    }
+  }
+  for (const match of source.matchAll(new RegExp(FOOTNOTE.source, 'g'))) {
+    const start = match.index
+    if (match[0] === '^[') {
+      if (start < covered) continue
+      let depth = 1
+      let at = start + 2
+      for (; at < source.length && depth > 0; at++) {
+        const char = source.charAt(at)
+        if (char === '\\') at++
+        else if (char === '[') depth++
+        else if (char === ']') depth--
+        else if (char === '\n' && blank(at + 1, lineEnd(at + 1))) break
+      }
+      collect(start, at)
+      continue
+    }
+    // From the line that holds the later of the definition and the end of the reach before (see above).
+    let line = source.lastIndexOf('\n', Math.max(start + match[0].length - 1, covered) - 1) + 1
+    let end = lineEnd(line)
+    while (end < source.length) {
+      const next = end + 1
+      const nextEnd = lineEnd(next)
+      if (blank(next, nextEnd)) {
+        let after = nextEnd + 1
+        while (after < source.length && blank(after, lineEnd(after))) after = lineEnd(after) + 1
+        if (after >= source.length || indent(after) < 4) break
+      }
+      line = next
+      end = nextEnd
+    }
+    collect(start, end)
+  }
+  return markup
 }
 
 /**
@@ -554,7 +601,7 @@ function footnoteMayMoveMarkup(text: string, name: string): boolean {
  * sanitizer drops among them), and `unsure` is true when the stand-in alone cannot tell that its widget keeps its
  * text: it holds a tag that starts in one block and ends in a later one, where markdown-it may write a quote that
  * ends an attribute value elsewhere, a `<` of text that may start markup markdown-it reads as HTML (`StandIn.textMarkup`),
- * or a footnote beside other markup in its text, which markdown-it may write out of place (`footnoteMayMoveMarkup`).
+ * or a footnote whose reach holds markup in its text, which markdown-it may write out of place (`footnoteReachMarkup`).
  */
 interface FoundConstruct extends HtmlConstruct {
   renders: boolean
@@ -682,10 +729,12 @@ interface StandIn {
   /**
    * Where each top-level block other than HTML or code that holds a footnote (`FOOTNOTE`) starts, and each footnote
    * definition, ascending. markdown-it moves a footnote to the footnotes section, so a construct holding one gets the
-   * rendered check when its text also holds markup besides its own tags (`footnoteMayMoveMarkup`), which the footnote
-   * may carry out of place; a footnote among no other markup moves no tag, so its construct needs no check.
+   * rendered check when markup in its text lies in a footnote's reach (`footnoteReachMarkup`), which the footnote may
+   * carry out of place; a footnote whose reach holds no markup moves no tag, so its construct needs no check.
    */
   footnotes: number[]
+  /** `footnoteReachMarkup` of `source`, or empty when no block holds a footnote. */
+  footnoteMarkup: number[]
 }
 
 /**
@@ -746,7 +795,7 @@ function standInHtml(state: EditorState): StandIn {
       if (node.name === 'LinkReference') {
         // A top-level definition is a block of its own, so its offsets fall in no construct before or after it.
         if (level === 0) {
-          if (html !== '') html += '\n'
+          if (blocks.length > 0) html += '\n'
           blocks.push({
             start: html.length,
             htmlBlock: false,
@@ -770,7 +819,7 @@ function standInHtml(state: EditorState): StandIn {
       /** A paragraph that markdown-it reads as an HTML block (`SELF_CLOSING_LINE`), written as an HTML block is. */
       let htmlParagraph = false
       if (level === 0) {
-        if (html !== '') html += '\n'
+        if (blocks.length > 0) html += '\n'
         at = node.from
         htmlParagraph =
           node.name === 'Paragraph' &&
@@ -829,7 +878,8 @@ function standInHtml(state: EditorState): StandIn {
       close(node)
     },
   })
-  return { source, html, blocks, scopes, wrappers, textMarkup, footnotes }
+  const footnoteMarkup = footnotes.length > 0 ? footnoteReachMarkup(source) : []
+  return { source, html, blocks, scopes, wrappers, textMarkup, footnotes, footnoteMarkup }
 }
 
 /**
