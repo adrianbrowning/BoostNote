@@ -45,7 +45,8 @@ const TEXT_NODES: Record<string, true> = {
  * A footnote that markdown-it-footnote moves out of place: an inline footnote `^[…]`, or a line that starts a footnote
  * definition `[^label]:` (after the spaces, quote marks and list markers of a quote or list; a label holds no space or
  * line break, as markdown-it-footnote reads it). Its content goes to the footnotes section at the end of the fragment
- * (a definition nothing refers to is dropped), so tags in it are not where lezer reads them.
+ * (a definition nothing refers to is dropped), so tags in it are not where lezer reads them: a construct whose text
+ * holds one beside other markup gets the rendered check (`footnoteMayMoveMarkup`).
  */
 const FOOTNOTE = /\^\[|(?:^|\n)(?:[ \t>]|[-+*][ \t]|\d+[.)][ \t])*\[\^[^\] \n]+\]:/
 /** Nodes that markdown-it writes with a quoted attribute: targets, heading ids, code classes, checkboxes, KaTeX. */
@@ -126,7 +127,8 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  * - **Stand-in HTML.** The scan reads one text standing in for markdown-it's HTML: HTML blocks and inline HTML
  *   as written, `<block>`…`</block>` around every other block (a name off the allow-list: it ends a tag left
  *   open as markdown-it's block tags do, but is no element of the note), `"">` at the start of markup that
- *   markdown-it writes with a quoted attribute (`QUOTED_MARKUP`), nothing for a link reference definition, and
+ *   markdown-it writes with a quoted attribute (`QUOTED_MARKUP`), nothing for a link reference definition (a
+ *   top-level one is still a block of its own, so what it adds to the checks below lies in no construct), and
  *   other text with `<`, `>` and `"` blanked, as markdown-it escapes them; code (`TEXT_NODES`) is text. So a
  *   comment, raw-text element, attribute value or tag left open in one block runs on until that text ends it,
  *   except that an HTML block met while no top-level element of the scanned name is open starts the scan afresh,
@@ -172,7 +174,8 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  *   a footnote (`FOOTNOTE`: an inline `^[…]` in a top-level block other than HTML or code, or a definition
  *   `[^label]:` at a line start there, after any quote marks and list markers, or read by lezer as a link reference
  *   definition) whose construct's text as written also holds a `<` that a letter, `!`, `?` or `/` follows, other than
- *   its own start tag, its last end tag and a `<details>`'s first summary pair (`footnoteMayMoveMarkup`; read in the
+ *   its own start tag, its last end tag and a `<details>`'s first summary pair before the first footnote
+ *   (`footnoteMayMoveMarkup`; read in the
  *   raw text, as markdown-it-footnote reads a definition on through lines lezer reads as code),
  *   or a `<` of text that a letter, `!`, `?` or `/` follows (`unsure`), outside code (`TEXT_NODES`) and outside what
  *   markdown-it reads no HTML in as lezer reads it (`readsNoHtml`: a backslash escape, an autolink holding no `<` after
@@ -524,13 +527,15 @@ function elementConstructs(
  * Whether `text`, a construct of the element `name` as written, holds a footnote (`FOOTNOTE`) and markup that the
  * footnote may carry out of place: a `<` that a letter, `!`, `?` or `/` follows, other than the construct's own
  * start tag (its first), its last end tag of `name` and, for `details`, its first `<summary` and the first `</summary`
- * after it. The raw text is read, not lezer's reading of it, as markdown-it-footnote reads a definition on through
- * lazy lines and lines indented 4 or more columns after a blank line, which lezer may read as code or as other blocks;
- * a `<` in code or a code span counts too, which is safe. A footnote with no such markup moves no tag, so a construct
- * holding one needs no rendered check, and a definition outside the construct is not counted.
+ * after it when both come before the first footnote (a summary pair in a footnote's text moves with it). The raw text
+ * is read, not lezer's reading of it, as markdown-it-footnote reads a definition on through lazy lines and lines
+ * indented 4 or more columns after a blank line, which lezer may read as code or as other blocks; a `<` in code or a
+ * code span counts too, which is safe. A footnote with no such markup moves no tag, so a construct holding one needs
+ * no rendered check, and a definition outside the construct is not counted.
  */
 function footnoteMayMoveMarkup(text: string, name: string): boolean {
-  if (!FOOTNOTE.test(text)) return false
+  const footnote = FOOTNOTE.exec(text)?.index
+  if (footnote === undefined) return false
   const markup = Array.from(text.matchAll(/<[A-Za-z!?/]/g), (match) => match.index)
   const endTagOf = (at: number, tag: string) => text.charAt(at + 1) === '/' && isTagNameAt(text, at + 2, tag)
   const own = new Set(markup.slice(0, 1))
@@ -539,7 +544,7 @@ function footnoteMayMoveMarkup(text: string, name: string): boolean {
   if (name === 'details') {
     const summary = markup.find((at) => at > (markup[0] ?? 0) && isTagNameAt(text, at + 1, 'summary'))
     const summaryEnd = summary === undefined ? undefined : markup.find((at) => at > summary && endTagOf(at, 'summary'))
-    if (summary !== undefined && summaryEnd !== undefined) own.add(summary).add(summaryEnd)
+    if (summary !== undefined && summaryEnd !== undefined && summaryEnd < footnote) own.add(summary).add(summaryEnd)
   }
   return markup.length > own.size
 }
@@ -739,6 +744,16 @@ function standInHtml(state: EditorState): StandIn {
       if (node.name === 'Document') return
       if (level > 0) text(node.from)
       if (node.name === 'LinkReference') {
+        // A top-level definition is a block of its own, so its offsets fall in no construct before or after it.
+        if (level === 0) {
+          if (html !== '') html += '\n'
+          blocks.push({
+            start: html.length,
+            htmlBlock: false,
+            from: doc.lineAt(node.from).from,
+            to: doc.lineAt(node.to).to,
+          })
+        }
         // markdown-it writes no HTML for a definition it reads; one it refuses becomes a paragraph, HTML and all.
         // A definition in a self-closing tag line's HTML block is part of that block to markdown-it.
         if (

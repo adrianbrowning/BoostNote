@@ -272,6 +272,9 @@ describe('HTML block widgets', () => {
     '<div>\n\n[^a\tb]: <b>note\n\nbold</b> here\n\n</div>',
     '<div>\n\n^[a <b>] x</b>\n\n</div>',
     '<div>\n\nsee[^1]\n\n[^1]: note\n\n    <b>x\n\n</div>',
+    '<div>\n\nsee[^1]\n\n[^1]: note\n\n    <b>x\n\nbold</b> here\n\n</div>',
+    '<details>\n\nsee[^1]\n\n[^1]: <summary>note\n\ntext</summary>\n\n</details>',
+    '<details>\n\n[^1]: <summary>note\n\ntext</summary>\n\n</details>',
   ])('keeps as source a construct holding a tag that markdown-it writes as text or out of place: %j', (block) => {
     expect(widgets(`${block}\n\nend‸`).filter((item) => item.widget instanceof HtmlBlockWidget)).toEqual([])
   })
@@ -598,6 +601,10 @@ describe('HTML block widgets', () => {
     [
       'only its summary, after a footnote definition that starts the note',
       '[^1]: https://example.com\n\n<details>\n<summary>Placeholder</summary>\n\ntyping here\n\n</details>\n\n## Next',
+    ],
+    [
+      'only its summary, before a definition markdown-it refuses, holding a comment',
+      '<details>\n<summary>Placeholder</summary>\n\ntyping here\n\n</details>\n\n[a]: javascript:x "<!--hidden-->"\n\n## Next',
     ],
   ])(
     'renders no construct with markdown-it for its check while typing inside one holding %s with no HTML',
