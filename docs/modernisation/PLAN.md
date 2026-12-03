@@ -148,10 +148,12 @@ returns `{ view, setDoc(doc, { preserveSelection }), setReadOnly, setTheme, focu
   `htmlConstructs` (`live-preview/html-blocks.ts`) finds the constructs; its JSDoc is the one place that holds the
   exact rules (a stand-in for markdown-it's HTML whose tags it reads as the browser's tokenizer does, a scan per
   element name that starts an HTML block, reading only from the HTML blocks where that name's tags appear, then a
-  check of a construct's own rendered HTML only when it holds a tag across blocks or a `<` of text before a letter,
-  `!`, `?` or `/`, outside code and outside what markdown-it also reads as text (an escape, an autolink, the
-  destination or title of a link it reads as that link, a link reference definition it reads as lezer does), which
-  lezer reads as text but markdown-it may read as HTML).
+  check of a construct's own rendered HTML only when it holds a tag across blocks, a self-closing tag line that a
+  block starts right below with no blank line between (markdown-it's HTML block runs on through that block to a
+  blank line, so even code there is HTML to it), or a `<` of text before a letter, `!`, `?` or `/`, outside code and
+  outside what markdown-it also reads as text (an escape, an autolink, the destination or title of a link it reads
+  as that link, a link reference definition it reads as lezer does), which lezer reads as text but markdown-it may
+  read as HTML).
 
   The widget (`HtmlBlockWidget`) covers the construct's full lines. While the selection touches a construct, all its
   lines show as exact source: no inner widget is built and no marker is hidden there. Its content is
