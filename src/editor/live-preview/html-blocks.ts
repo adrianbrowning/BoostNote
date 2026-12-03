@@ -41,6 +41,12 @@ const TEXT_NODES: Record<string, true> = {
   InlineMath: true,
   BlockMath: true,
 }
+/**
+ * A footnote that markdown-it-footnote moves out of place: an inline footnote `^[…]`, or a line that starts a footnote
+ * definition `[^label]:` (after the spaces and quote marks of a quote or list). Its content goes to the footnotes section
+ * at the end of the fragment (a definition nothing refers to is dropped), so tags in it are not where lezer reads them.
+ */
+const FOOTNOTE = /\^\[|(?:^|\n)[ \t>]*\[\^[^\]\s]+\]:/
 /** Nodes that markdown-it writes with a quoted attribute: targets, heading ids, code classes, checkboxes, KaTeX. */
 const QUOTED_MARKUP: Record<string, true> = {
   Link: true,
@@ -148,7 +154,9 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  *   `<blink>`); an `input` the sanitizer drops (`dropsInput`: any but a checkbox); or an unmatched tag: a start
  *   tag of a non-void element with no end tag of its name in nesting order, an end tag with no start tag, or an end
  *   tag of a void element. Every such piece of markup and tag the scan reads in it counts (the stand-in `<block>`
- *   tags do not), in any block and scope. The scan reads only the markup lezer reads as HTML; markup in text that
+ *   tags do not), in any block and scope. The scan reads only the markup lezer reads as HTML and markdown-it writes
+ *   as HTML in place: a tag, comment or processing instruction that lezer reads in an image's label is text, as
+ *   markdown-it writes the label, HTML and all, escaped into the image's `alt` attribute. Markup in text that
  *   lezer reads as text but markdown-it may write as HTML (`<!doctype x>`, a comment in a subscript run) is left to
  *   the rendered HTML check below. A construct that stays source shows its own tags as source, and the
  *   constructs inside it render by these rules, as inside an unclosed one. `<details>` follows the same rules.
@@ -156,8 +164,12 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  *   reference, an aligned table cell; none for inline math), so an attribute value left open across blocks may end
  *   elsewhere in the widget's HTML, and lezer reads as text some markup that markdown-it writes as HTML (a lowercase
  *   declaration `<!doctype x>`, a comment in a subscript run, an autolink that lezer reads over a comment, a comment in
- *   a link reference definition markdown-it refuses and reads as a paragraph). So a
+ *   a link reference definition markdown-it refuses and reads as a paragraph), and markdown-it-footnote writes the
+ *   HTML of a footnote out of place, in the footnotes section at the end (or drops a definition nothing refers to),
+ *   where lezer reads it in place. So a
  *   construct that would render by the rules above and holds a tag that starts in one block and ends in a later one,
+ *   a footnote (`FOOTNOTE`: an inline `^[…]` in a top-level block other than HTML or code, or a definition
+ *   `[^label]:` at a line start there or read by lezer as a link reference definition),
  *   or a `<` of text that a letter, `!`, `?` or `/` follows (`unsure`), outside code (`TEXT_NODES`) and outside what
  *   markdown-it reads no HTML in as lezer reads it (`readsNoHtml`: a backslash escape, an autolink holding no `<` after
  *   its first, the destination or title of a link or image markdown-it reads as that link or image, not one with a
@@ -505,8 +517,8 @@ function elementConstructs(
  * A construct of one element (`elementConstructs`); `renders` is false when its tags keep it source (an `input` the
  * sanitizer drops among them), and `unsure` is true when the stand-in alone cannot tell that its widget keeps its
  * text: it holds a tag that starts in one block and ends in a later one, where markdown-it may write a quote that
- * ends an attribute value elsewhere, or a `<` of text that may start markup markdown-it reads as HTML
- * (`StandIn.textMarkup`).
+ * ends an attribute value elsewhere, a `<` of text that may start markup markdown-it reads as HTML, or a footnote
+ * whose HTML markdown-it writes out of place (`StandIn.textMarkup`).
  */
 interface FoundConstruct extends HtmlConstruct {
   renders: boolean
@@ -619,9 +631,13 @@ interface StandIn {
    * outside what markdown-it reads no HTML in (`readsNoHtml`): lezer read no HTML there, but markdown-it may (a
    * lowercase declaration `<!doctype x>`, a comment in a subscript run, an autolink that lezer reads over a comment, a
    * comment in the title of a link or image whose destination markdown-it refuses, or of a link right after an
-   * unescaped `^`, which markdown-it reads as an inline footnote). A link reference definition that holds such
-   * a `<` and that markdown-it does not read as lezer does (`readsDefinition`) adds one offset, where it would be, and
-   * so does each block that starts in the HTML block markdown-it reads from a self-closing tag line paragraph, from
+   * unescaped `^`, which markdown-it reads as an inline footnote), or HTML that lezer reads in an image's label, which
+   * the stand-in writes as text, as markdown-it writes it into the `alt` attribute. A link reference definition that
+   * holds such a `<` and that markdown-it does not read as lezer does (`readsDefinition`) adds one offset, where it
+   * would be, and so does one whose label starts with `^` (a footnote definition to markdown-it), a top-level block
+   * other than HTML or code that holds a footnote (`FOOTNOTE`), at its start, which markdown-it moves to the
+   * footnotes section, and so does each block that starts in the HTML block markdown-it reads from a self-closing tag
+   * line paragraph, from
    * that line to the first blank line below it (`selfClosingRunEnd`), at the start of that block, unless lezer reads
    * that block as an HTML block that ends there too: markdown-it reads that block as part of the paragraph's HTML
    * block, code and all, and what follows the blank line as Markdown, though a lezer block may run on through it.
@@ -654,6 +670,8 @@ function standInHtml(state: EditorState): StandIn {
    * (`selfClosingRunEnd`), or -1 for none: a top-level block that starts up to there may be HTML to markdown-it.
    */
   let runEnd = -1
+  /** Images entered and not yet left: markdown-it writes an image's label as its `alt` text, HTML and all. */
+  let imageDepth = 0
   const read = (from: number, to: number) => source.slice(from, to)
   /**
    * Writes the source up to `to` as text; `code` when it is the content of a `TEXT_NODES` node or of one that
@@ -686,6 +704,7 @@ function standInHtml(state: EditorState): StandIn {
         // A definition in a self-closing tag line's HTML block is part of that block to markdown-it.
         if (
           node.from <= runEnd ||
+          read(node.from, node.from + 2) === '[^' ||
           (/<[A-Za-z!?/]/.test(read(node.from, node.to)) && !readsDefinition(state, node, read))
         ) {
           textMarkup.push(html.length)
@@ -713,6 +732,16 @@ function standInHtml(state: EditorState): StandIn {
         } else {
           runEnd = htmlParagraph ? selfClosingRunEnd(doc, node.from) : -1
         }
+        if (
+          !(htmlParagraph || HTML_NODES[node.name] || TEXT_NODES[node.name]) &&
+          FOOTNOTE.test(source.slice(node.from, node.to))
+        ) {
+          textMarkup.push(html.length)
+        }
+      }
+      if (imageDepth > 0 && HTML_NODES[node.name]) {
+        text(node.to)
+        return false
       }
       if (htmlParagraph || HTML_NODES[node.name]) {
         html += source.slice(node.from, node.to)
@@ -735,11 +764,13 @@ function standInHtml(state: EditorState): StandIn {
         close(node, true)
         return false
       }
+      if (node.name === 'Image') imageDepth++
       level++
     },
     leave(node) {
       if (node.name === 'Document') return
       level--
+      if (node.name === 'Image') imageDepth--
       close(node)
     },
   })

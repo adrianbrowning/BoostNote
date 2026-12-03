@@ -259,6 +259,24 @@ describe('HTML block widgets', () => {
   })
 
   it.each([
+    '<div>\n\n![logo <b>](x.png) text</b>\n\n</div>',
+    '<p>\n\n![a <i>](x.png)\n\nmore</i> text\n\n</p>',
+    '<details>\n<summary>S</summary>\n\n![logo <b>](x.png) text</b>\n\n</details>',
+    '<div>\n\n[^1]: <b>note\n\nbold</b> here\n\n</div>',
+    '<div>\n\n[^1]: note\n<b>x\n\nbold</b> here\n\n</div>',
+    '<div>\n\ntext\n[^1]: <b>note\n\nbold</b> here\n\n</div>',
+    '<div>\n\n> [^1]: <b>note\n\nbold</b> here\n\n</div>',
+    '<div>\n\n^[a <b>] x</b>\n\n</div>',
+  ])('keeps as source a construct holding a tag that markdown-it writes as text or out of place: %j', (block) => {
+    expect(widgets(`${block}\n\nend‸`).filter((item) => item.widget instanceof HtmlBlockWidget)).toEqual([])
+  })
+
+  it('renders a construct whose image label holds a matched tag pair, written as alt text', () => {
+    const doc = '<div>\n\n![logo <kbd>K</kbd>](x.png)\n\n</div>'
+    expect(texts(`${doc}\n\nafter‸`)).toEqual([doc])
+  })
+
+  it.each([
     '```html\n<!-- note -->\n```',
     '# Head `<!-- note -->`',
     '> quote `<!-- note -->`',
@@ -530,6 +548,7 @@ describe('HTML block widgets', () => {
     'a destination [a](<docs/a b.md>) and a title [b](c.md "<em>")',
     'an image destination ![a](<docs/a b.png>)',
     'an image title ![a](c.png "<em>")',
+    'a plain image ![logo](x.png)',
     'escapes \\<b and \\<!-- x',
   ])('renders no construct with markdown-it for its check while typing inside one holding %s', (body) => {
     // Sources no other test checks, so none comes from an earlier pass.
