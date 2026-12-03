@@ -18,9 +18,11 @@ import { selectionTouches } from './selection.ts'
 /**
  * The inline HTML spans of the note's top-level paragraphs and headings, in document order (`blockInlineSpans`). A
  * block whose source holds no `<` holds no tag, so it is skipped without a walk of its inline tree. A paragraph whose
- * first line is one start tag ending in `/>` (`SELF_CLOSING_LINE`) is an HTML block to markdown-it, so it holds no
- * span whether its construct renders or stays source, and a source-kept one shows its tags as source. A block whose
- * source the pass before also held takes its spans from there (`lastSpans`) when it holds no tag pair, or when the
+ * first line is one start tag ending in `/>` (`SELF_CLOSING_LINE`) is an HTML block to markdown-it, which runs on to a
+ * blank line through the blocks that lezer starts on the lines right below it (a fence, a heading), so that paragraph
+ * and those blocks hold no span whether its construct renders or stays source, and a source-kept one shows its tags as
+ * source. A block whose source the pass before also held takes its spans from there (`lastSpans`) when it holds no tag
+ * pair, or when the
  * note's link reference and footnote definitions are unchanged, so an edit outside a definition walks only the blocks
  * it changed. Spans and readings come only from the pass just before: a keystroke that changes which blocks the note
  * holds (closing a code fence above paragraphs) walks and reads each block it brings back. The spans depend only on the
@@ -34,13 +36,25 @@ export const inlineHtmlSpans: (state: EditorState) => readonly InlineSpan[] = pe
   const readings = new Map<string, BlockReading>()
   const blocks = new Map<string, BlockSpans>()
   const cursor = syntaxTree(state).cursor()
+  /** The last line of the blocks markdown-it reads as one HTML block from a self-closing line, or -1 for none. */
+  let htmlRunLine = -1
   if (cursor.firstChild()) {
     do {
+      if (htmlRunLine !== -1) {
+        if (state.doc.lineAt(cursor.from).number === htmlRunLine + 1) {
+          htmlRunLine = state.doc.lineAt(cursor.to).number
+          continue
+        }
+        htmlRunLine = -1
+      }
       if (!INLINE_HTML_PARENTS[cursor.name]) continue
       const text = state.doc.sliceString(cursor.from, cursor.to)
       if (!text.includes('<')) continue
-      // markdown-it reads such a paragraph as an HTML block, so it holds no inline HTML (`htmlConstructs`).
-      if (cursor.name === 'Paragraph' && SELF_CLOSING_LINE.test(text.slice(0, text.indexOf('\n') >>> 0))) continue
+      // markdown-it reads such a paragraph, and the blocks right below it, as an HTML block (`htmlConstructs`).
+      if (cursor.name === 'Paragraph' && SELF_CLOSING_LINE.test(text.slice(0, text.indexOf('\n') >>> 0))) {
+        htmlRunLine = state.doc.lineAt(cursor.to).number
+        continue
+      }
       let held = blocks.get(text) ?? lastSpans.get(text)
       if (held?.key !== undefined && held.key !== noteDefinitions(state).key) held = undefined
       if (!held) {

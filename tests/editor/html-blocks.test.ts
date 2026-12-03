@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { LivePreviewEditor } from '../../src/editor/index.ts'
 import { buildPreviewWidgets } from '../../src/editor/live-preview/blocks.ts'
 import { freshConstructChecks, htmlConstructs } from '../../src/editor/live-preview/html-blocks.ts'
-import { VOID_ELEMENTS } from '../../src/editor/live-preview/inline-html.ts'
+import { inlineHtmlSpans, VOID_ELEMENTS } from '../../src/editor/live-preview/inline-html.ts'
 import { editorFocusTracking } from '../../src/editor/live-preview/selection.ts'
 import { HtmlBlockWidget, ImageWidget } from '../../src/editor/live-preview/widgets.ts'
 import { HTML_POLICY } from '../../src/shared/html-policy.ts'
@@ -274,6 +274,16 @@ describe('HTML block widgets', () => {
   it('renders a details construct whose self-closing tag line is directly followed by a fence that holds no markup', () => {
     const details = '<details>\n<summary>S</summary>\n\n<img src="a.png" />\n```\ncode\n```\n\n</details>'
     expect(texts(`${details}\n\nend‸`)).toEqual([details])
+  })
+
+  it.each([
+    '<img src="a.png" />\n# <kbd>placeholder</kbd>',
+    '<img src="a.png" />\n```\ncode\n```\n# <kbd>placeholder</kbd>',
+  ])('builds no inline span in a block markdown-it reads as part of a self-closing line’s HTML block: %j', (doc) => {
+    const state = markdownState(`${doc}\n\nafter‸`).update({}).state
+    expect(inlineHtmlSpans(state)).toEqual([])
+    const apart = markdownState(`${doc.replace('\n# ', '\n\n# ')}\n\nafter‸`).update({}).state
+    expect(inlineHtmlSpans(apart)).toHaveLength(1)
   })
 
   it('renders a construct whose text holds a < that starts no markup', () => {
