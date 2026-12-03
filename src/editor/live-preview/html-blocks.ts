@@ -128,8 +128,9 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  *   as written, `<block>`…`</block>` around every other block (a name off the allow-list: it ends a tag left
  *   open as markdown-it's block tags do, but is no element of the note), `"">` at the start of markup that
  *   markdown-it writes with a quoted attribute (`QUOTED_MARKUP`), nothing for a link reference definition (a
- *   top-level one is still a block of its own, so what it adds to the checks below lies in no construct), and
- *   other text with `<`, `>` and `"` blanked, as markdown-it escapes them; code (`TEXT_NODES`) is text. So a
+ *   top-level one is still a block of its own, so what it adds to the checks below counts only for a construct
+ *   whose opener and closer enclose it, never for a construct before or after it), and other text with `<`, `>`
+ *   and `"` blanked, as markdown-it escapes them; code (`TEXT_NODES`) is text. So a
  *   comment, raw-text element, attribute value or tag left open in one block runs on until that text ends it,
  *   except that an HTML block met while no top-level element of the scanned name is open starts the scan afresh,
  *   as the widget renders a construct starting there alone; a tag left open there is cut, and counts as a tag that
