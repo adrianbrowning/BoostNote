@@ -531,12 +531,16 @@ function elementConstructs(
  * columns, as markdown-it-footnote reads a definition on through lazy lines and lines indented 4 or more columns
  * after a blank line, which lezer may read as code or as other blocks; a `<` in code or a code span counts too, which
  * is safe. A plain reference `[^1]` moves nothing, so markup outside every reach, a construct's own tags included,
- * does not count. One pass over the text: a reach that starts inside an earlier one is scanned from that one's end.
+ * does not count. One pass over the text: an inline footnote or a definition that starts inside the reach of an
+ * earlier definition is skipped, as that reach already holds its own; an inline footnote that starts inside an
+ * earlier inline span is skipped too, and a definition that starts inside one is scanned from that span's end.
  */
 function footnoteReachMarkup(source: string): number[] {
   const markup: number[] = []
   /** Where the markup before is collected. */
   let covered = 0
+  /** Where the last definition's reach ends; a definition that starts before it reaches no further. */
+  let definitionEnd = 0
   const collect = (from: number, to: number) => {
     for (
       let at = source.indexOf('<', Math.max(from, covered));
@@ -577,7 +581,8 @@ function footnoteReachMarkup(source: string): number[] {
       collect(start, at)
       continue
     }
-    // From the line that holds the later of the definition and the end of the reach before (see above).
+    if (start < definitionEnd) continue
+    // From the line that holds the later of the definition and the end of the inline span before (see above).
     let end = lineEnd(source.lastIndexOf('\n', Math.max(start + match[0].length - 1, covered) - 1) + 1)
     while (end < source.length) {
       const next = end + 1
@@ -593,6 +598,7 @@ function footnoteReachMarkup(source: string): number[] {
       }
     }
     collect(start, end)
+    definitionEnd = end
   }
   return markup
 }
