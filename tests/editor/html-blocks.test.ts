@@ -465,6 +465,22 @@ describe('HTML block widgets', () => {
     expect(ratio).toBeLessThan(8)
   })
 
+  it('reads thousands of separate inline footnotes before a long text without markup in linear time', () => {
+    const results: Record<number, string[]> = {}
+    const ratio = growthRatio(
+      (size) => ({
+        size,
+        state: parsed(`${DIV}\n\n${'^[a] '.repeat(size)}\n\n${'text '.repeat(size * 20)}`),
+      }),
+      ({ size, state }) => {
+        results[size] = widgetTexts(state)
+      },
+      1000,
+    )
+    expect(results).toEqual({ 1000: [DIV], 4000: [DIV] })
+    expect(ratio).toBeLessThan(8)
+  })
+
   it('compares thousands of widgets using the last of thousands of definitions after a change to it in linear time', () => {
     const htmlWidgets = (state: EditorState) =>
       decorationList(buildPreviewWidgets(state)).map((range) => range.value.spec.widget as HtmlBlockWidget)

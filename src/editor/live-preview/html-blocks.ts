@@ -541,13 +541,13 @@ function footnoteReachMarkup(source: string): number[] {
   let covered = 0
   /** Where the last definition's reach ends; a definition that starts before it reaches no further. */
   let definitionEnd = 0
+  /** The next `<` the search reads, or -1; it only moves forward, so every reach's search together reads the note once. */
+  let nextLt = source.indexOf('<')
   const collect = (from: number, to: number) => {
-    for (
-      let at = source.indexOf('<', Math.max(from, covered));
-      at !== -1 && at < to;
-      at = source.indexOf('<', at + 1)
-    ) {
-      if (/^[A-Za-z!?/]$/.test(source.charAt(at + 1))) markup.push(at)
+    const start = Math.max(from, covered)
+    if (nextLt !== -1 && nextLt < start) nextLt = source.indexOf('<', start)
+    for (; nextLt !== -1 && nextLt < to; nextLt = source.indexOf('<', nextLt + 1)) {
+      if (/^[A-Za-z!?/]$/.test(source.charAt(nextLt + 1))) markup.push(nextLt)
     }
     covered = Math.max(covered, to)
   }
