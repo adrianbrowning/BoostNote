@@ -170,7 +170,10 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  *   where lezer reads it in place. So a
  *   construct that would render by the rules above and holds a tag that starts in one block and ends in a later one,
  *   a footnote (`FOOTNOTE`: an inline `^[…]` in a top-level block other than HTML or code, or a definition
- *   `[^label]:` at a line start there, after any quote marks and list markers, or read by lezer as a link reference definition),
+ *   `[^label]:` at a line start there, after any quote marks and list markers, or read by lezer as a link reference
+ *   definition) whose construct's text as written also holds a `<` that a letter, `!`, `?` or `/` follows, other than
+ *   its own start tag, its last end tag and a `<details>`'s first summary pair (`footnoteMayMoveMarkup`; read in the
+ *   raw text, as markdown-it-footnote reads a definition on through lines lezer reads as code),
  *   or a `<` of text that a letter, `!`, `?` or `/` follows (`unsure`), outside code (`TEXT_NODES`) and outside what
  *   markdown-it reads no HTML in as lezer reads it (`readsNoHtml`: a backslash escape, an autolink holding no `<` after
  *   its first, the destination or title of a link or image markdown-it reads as that link or image, not one with a
@@ -353,7 +356,7 @@ function nameTagStarts(html: string, names: ReadonlySet<string>): Map<string, nu
  * (`matchedTagRanges`) does not render.
  */
 function elementConstructs(
-  { html, blocks, scopes, wrappers, textMarkup, footnotes }: StandIn,
+  { source, html, blocks, scopes, wrappers, textMarkup, footnotes }: StandIn,
   restarts: readonly number[],
   name: string,
   tagStarts: readonly number[],
@@ -510,12 +513,35 @@ function elementConstructs(
     const unsureTag = unsure[firstIndex(unsure, start, (at) => at)] ?? Number.POSITIVE_INFINITY
     const markup = textMarkup[firstIndex(textMarkup, start, (at) => at)] ?? Number.POSITIVE_INFINITY
     const footnote = footnotes[firstIndex(footnotes, start, (at) => at)] ?? Number.POSITIVE_INFINITY
-    // Tags other than the construct's own: its start tag and, once a tag closed it, that end tag.
-    const otherTags = endTag - firstTag - (isVoid || to === undefined ? 1 : 2)
-    const unsureNow = unsureTag < after || markup < after || (footnote < after && otherTags > 0)
+    const unsureNow =
+      unsureTag < after || markup < after || (footnote < after && footnoteMayMoveMarkup(source.slice(from, end), name))
     constructs.push({ from, to: end, renders: matched(firstTag, endTag), unsure: unsureNow })
   }
   return constructs
+}
+
+/**
+ * Whether `text`, a construct of the element `name` as written, holds a footnote (`FOOTNOTE`) and markup that the
+ * footnote may carry out of place: a `<` that a letter, `!`, `?` or `/` follows, other than the construct's own
+ * start tag (its first), its last end tag of `name` and, for `details`, its first `<summary` and the first `</summary`
+ * after it. The raw text is read, not lezer's reading of it, as markdown-it-footnote reads a definition on through
+ * lazy lines and lines indented 4 or more columns after a blank line, which lezer may read as code or as other blocks;
+ * a `<` in code or a code span counts too, which is safe. A footnote with no such markup moves no tag, so a construct
+ * holding one needs no rendered check, and a definition outside the construct is not counted.
+ */
+function footnoteMayMoveMarkup(text: string, name: string): boolean {
+  if (!FOOTNOTE.test(text)) return false
+  const markup = Array.from(text.matchAll(/<[A-Za-z!?/]/g), (match) => match.index)
+  const endTagOf = (at: number, tag: string) => text.charAt(at + 1) === '/' && isTagNameAt(text, at + 2, tag)
+  const own = new Set(markup.slice(0, 1))
+  const closer = VOID_ELEMENTS.has(name) ? undefined : markup.findLast((at) => endTagOf(at, name))
+  if (closer !== undefined) own.add(closer)
+  if (name === 'details') {
+    const summary = markup.find((at) => at > (markup[0] ?? 0) && isTagNameAt(text, at + 1, 'summary'))
+    const summaryEnd = summary === undefined ? undefined : markup.find((at) => at > summary && endTagOf(at, 'summary'))
+    if (summary !== undefined && summaryEnd !== undefined) own.add(summary).add(summaryEnd)
+  }
+  return markup.length > own.size
 }
 
 /**
@@ -523,7 +549,7 @@ function elementConstructs(
  * sanitizer drops among them), and `unsure` is true when the stand-in alone cannot tell that its widget keeps its
  * text: it holds a tag that starts in one block and ends in a later one, where markdown-it may write a quote that
  * ends an attribute value elsewhere, a `<` of text that may start markup markdown-it reads as HTML (`StandIn.textMarkup`),
- * or a footnote among other markup, which markdown-it may write out of place (`StandIn.footnotes`).
+ * or a footnote beside other markup in its text, which markdown-it may write out of place (`footnoteMayMoveMarkup`).
  */
 interface FoundConstruct extends HtmlConstruct {
   renders: boolean
@@ -626,6 +652,8 @@ interface StandInScope {
 
 /** The stand-in HTML of a document (`standInHtml`). */
 interface StandIn {
+  /** The document's text. */
+  source: string
   html: string
   blocks: StandInBlock[]
   scopes: StandInScope[]
@@ -649,8 +677,8 @@ interface StandIn {
   /**
    * Where each top-level block other than HTML or code that holds a footnote (`FOOTNOTE`) starts, and each footnote
    * definition, ascending. markdown-it moves a footnote to the footnotes section, so a construct holding one gets the
-   * rendered check when it also holds markup besides its own tags, which the footnote may carry out of place
-   * (`elementConstructs`); a footnote among no other markup moves no tag, so its construct needs no check.
+   * rendered check when its text also holds markup besides its own tags (`footnoteMayMoveMarkup`), which the footnote
+   * may carry out of place; a footnote among no other markup moves no tag, so its construct needs no check.
    */
   footnotes: number[]
 }
@@ -786,7 +814,7 @@ function standInHtml(state: EditorState): StandIn {
       close(node)
     },
   })
-  return { html, blocks, scopes, wrappers, textMarkup, footnotes }
+  return { source, html, blocks, scopes, wrappers, textMarkup, footnotes }
 }
 
 /**
