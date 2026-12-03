@@ -196,8 +196,9 @@ returns `{ view, setDoc(doc, { preserveSelection }), setReadOnly, setTheme, focu
   shared with the HTML block widget), so a plain click on a link in it does not navigate. A last line break that nothing
   visible follows on the span's source line is left out, as the source line break already ends the line. While the
   selection touches the span its exact source shows, with no marker hidden and no inner widget built in it; a cursor
-  elsewhere in its paragraph keeps it rendered, and an unfocused editor renders it under the cursor too. The spans are
-  kept per syntax tree and the revealed ones per state (`live-preview/memo.ts`). A block's spans and reading come only
+  elsewhere in its paragraph keeps it rendered, and an unfocused editor renders it under the cursor too. The spans and
+  their widgets are kept per syntax tree and the revealed spans per state (`live-preview/memo.ts`), so a selection-only
+  change builds no inline widget again (`spanWidgets` in `blocks.ts`). A block's spans and reading come only
   from the pass just before (see `inlineHtmlSpans`), which holds none for the blocks of a self-closing tag line's run
   (`SELF_CLOSING_LINE`, `selfClosingRunEnd`), as it skips them: a keystroke outside a definition that leaves the other
   blocks as they were walks and reads only the edited block again, except that a keystroke that changes which blocks
