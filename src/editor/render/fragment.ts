@@ -196,26 +196,34 @@ export function readDefinitions(note: string): NoteDefinitions {
 /**
  * The labels, normalized as markdown-it normalizes them (`normalizeReference`), that markdown-it's link and image
  * rules look up as a reference in `source` read alone, as `renderMarkdownFragment` reads it: `source` is read twice
- * with link references that record each label read, once with no label resolving and once with every label
- * resolving. markdown-it's other inline rules read a code span, inline math, an autolink or inline HTML first, so a
- * bracket in one gives no label. Which labels it looks up hangs on which resolve (a resolved link inside a link text
- * keeps the outer text from being a link, a resolved reference link keeps its text from being read as other
- * inline content), so the two reads together give the labels a read with the note's definitions looks up.
+ * with link references that record each label read during the inline phase, once with no label resolving and once
+ * with every label resolving. The reference block rule's duplicate check, which reads a definition's own label, is
+ * not recorded, so a definition in `source` that nothing in it uses gives no label. markdown-it's other inline rules
+ * read a code span, inline math, an autolink or inline HTML first, so a bracket in one gives no label. Which labels it
+ * looks up hangs on which resolve (a resolved link inside a link text keeps the outer text from being a link, a
+ * resolved reference link keeps its text from being read as other inline content), so the two reads together give
+ * the labels a read with the note's definitions looks up.
  */
 export function lookedUpReferences(source: string): string[] {
   const labels = new Set<string>()
   const text = source.replaceAll('\0', '\uFFFD')
+  const rules = linkified.core.ruler.__rules__.filter((rule) => rule.enabled)
   for (const resolved of [undefined, { href: '', title: '' }]) {
+    let recording = false
     const references = new Proxy<NonNullable<Env['references']>>(
       {},
       {
         get(_target, label) {
-          if (typeof label === 'string') labels.add(label)
+          if (recording && typeof label === 'string') labels.add(label)
           return resolved
         },
       },
     )
-    linkified.parse(text, { references })
+    const state = new linkified.core.State(text, linkified, { references })
+    for (const rule of rules) {
+      recording = rule.name === 'inline'
+      rule.fn(state)
+    }
   }
   return [...labels]
 }

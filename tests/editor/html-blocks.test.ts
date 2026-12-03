@@ -749,6 +749,30 @@ describe('HTML block widget in a mounted editor', () => {
     expect(details.open).toBe(true)
   })
 
+  it('keeps an opened details widget holding its own unused definition when an earlier same-label definition changes', () => {
+    const doc =
+      '[unused]: https://a.example\n\n<details>\n<summary>S</summary>\n\n- [ ] pack\n\n[unused]: https://local\n\n</details>'
+    const mounted = mountEditor(doc)
+    editor = mounted.editor
+    const details = mounted.parent.querySelector('.cm-lp-html-block details') as HTMLDetailsElement
+    details.open = true
+    const at = doc.indexOf('a.example')
+    editor.view.dispatch({ changes: { from: at, to: at + 1, insert: 'b' } })
+    expect(mounted.parent.querySelector('.cm-lp-html-block details')).toBe(details)
+    expect(details.open).toBe(true)
+  })
+
+  it('renders an opened details widget again when an earlier definition of a label its body uses changes', () => {
+    const doc =
+      '[used]: https://a.example\n\n<details>\n<summary>S</summary>\n\nsee [used]\n\n[used]: https://local\n\n</details>'
+    const mounted = mountEditor(doc)
+    editor = mounted.editor
+    const at = doc.indexOf('a.example')
+    editor.view.dispatch({ changes: { from: at, to: at + 1, insert: 'b' } })
+    const details = mounted.parent.querySelector('.cm-lp-html-block details') as HTMLDetailsElement
+    expect(details.querySelector('a')?.getAttribute('href')).toBe('https://b.example')
+  })
+
   it.each([
     'see [docs](./docs.md)',
     'see [docs](<./a b.md> "Title")',
