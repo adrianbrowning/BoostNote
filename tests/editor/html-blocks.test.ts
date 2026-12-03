@@ -538,6 +538,25 @@ describe('HTML block widgets', () => {
     }
   })
 
+  it.each([
+    ['an HTML block directly', '<div align="center">\n\ntyping here\n\n<img src="placeholder.png" />\n</div>\n\nafter'],
+    ['a blank line', '<div align="center">\n\n<img src="placeholder.png" />\n\ntyping here\n\n</div>\n\nafter'],
+  ])(
+    'renders no construct with markdown-it for its check while typing inside one whose self-closing tag line %s follows',
+    (_, doc) => {
+      // Sources no other test checks, so none comes from an earlier pass.
+      let state = parsed(doc)
+      expect(htmlConstructs(state)).toHaveLength(1)
+      expect(freshConstructChecks()).toBe(0)
+      for (const char of 'ab') {
+        const at = state.doc.toString().indexOf(' here')
+        state = state.update({ changes: { from: at, insert: char } }).state
+        expect(htmlConstructs(state)).toHaveLength(1)
+        expect(freshConstructChecks()).toBe(0)
+      }
+    },
+  )
+
   it('reuses the check of a construct with no [ when an edit changes the note’s link references', () => {
     // A source no other test checks, so none comes from an earlier pass.
     const construct = '<div>\n<b title="x\n\n## No references here\n\n</b></div>'

@@ -639,6 +639,11 @@ function standInHtml(state: EditorState): StandIn {
   let at = 0
   /** Nodes entered and not yet left, the Document left out. */
   let level = 0
+  /**
+   * Whether the last top-level block was written raw and markdown-it's HTML block that a self-closing tag line starts
+   * runs on into the next line, so the next block lezer walks as Markdown may be HTML to markdown-it.
+   */
+  let htmlRun = false
   const read = (from: number, to: number) => source.slice(from, to)
   /**
    * Writes the source up to `to` as text; `code` when it is the content of a `TEXT_NODES` node or of one that
@@ -668,9 +673,11 @@ function standInHtml(state: EditorState): StandIn {
       if (level > 0) text(node.from)
       if (node.name === 'LinkReference') {
         // markdown-it writes no HTML for a definition it reads; one it refuses becomes a paragraph, HTML and all.
-        if (/<[A-Za-z!?/]/.test(read(node.from, node.to)) && !readsDefinition(state, node, read)) {
+        // A definition on the line after a self-closing tag line's run is part of markdown-it's HTML block.
+        if (htmlRun || (/<[A-Za-z!?/]/.test(read(node.from, node.to)) && !readsDefinition(state, node, read))) {
           textMarkup.push(html.length)
         }
+        htmlRun = false
         at = node.to
         return false
       }
@@ -685,15 +692,19 @@ function standInHtml(state: EditorState): StandIn {
           SELF_CLOSING_LINE.test(source.slice(node.from, doc.lineAt(node.from).to))
         const htmlBlock = htmlParagraph || node.name === 'HTMLBlock'
         blocks.push({ start: html.length, htmlBlock, from: doc.lineAt(node.from).from, to: doc.lineAt(node.to).to })
+        // markdown-it's HTML block runs on to a blank line, through the blocks that lezer starts on the next line
+        // (a fence, heading, quote or list), so code there may be HTML to it: the construct gets the rendered check.
+        // An HTML block there is written raw already, as markdown-it reads it, so the run goes on through it.
+        if (htmlRun && !htmlParagraph && !HTML_NODES[node.name]) textMarkup.push(html.length)
+        if (!htmlParagraph && !HTML_NODES[node.name]) htmlRun = false
       }
       if (htmlParagraph || HTML_NODES[node.name]) {
         html += source.slice(node.from, node.to)
         at = node.to
-        // markdown-it's HTML block runs on to a blank line, through the blocks that lezer starts on the next line
-        // (a fence, heading, quote or list), so code there may be HTML to it: the construct gets the rendered check.
         const last = doc.lineAt(node.to)
-        if (htmlParagraph && last.number < doc.lines && doc.line(last.number + 1).text.trim() !== '') {
-          textMarkup.push(html.length + 1)
+        if (level === 0) {
+          htmlRun =
+            (htmlParagraph || htmlRun) && last.number < doc.lines && doc.line(last.number + 1).text.trim() !== ''
         }
         return false
       }
