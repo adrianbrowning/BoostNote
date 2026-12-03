@@ -24,8 +24,11 @@ import { selectionTouches } from './selection.ts'
  * again, even when a lezer block ran on through the blank line. A block whose source the pass before also held takes
  * its spans from there (`lastSpans`) when it holds no tag pair, or when the
  * note's link reference and footnote definitions are unchanged, so an edit outside a definition walks only the blocks
- * it changed. Spans and readings come only from the pass just before: a keystroke that changes which blocks the note
- * holds (closing a code fence above paragraphs) walks and reads each block it brings back. The spans depend only on the
+ * it changed. Spans and readings come only from the pass just before, which holds none for the blocks of a
+ * self-closing tag line's run, as it skips them: a keystroke that changes which blocks such a run covers (editing its
+ * line so it no longer matches, or adding a blank line below it) walks and reads each block it takes out of the run,
+ * and a keystroke that changes which blocks the note holds (closing a code fence above paragraphs) walks and reads
+ * each block it brings back. The spans depend only on the
  * document and its syntax tree, so they are kept per tree (`perTree`): a selection-only transaction, or the marker
  * plugin after the state field, gets them without a new scan.
  */
