@@ -152,7 +152,9 @@ returns `{ view, setDoc(doc, { preserveSelection }), setReadOnly, setTheme, focu
   HTML block in markdown-it, which runs on to the first blank line below it, holds a block other than an HTML block
   that ends before that blank line (so even code there is HTML to markdown-it, and an HTML block such as a `<pre`
   that holds the blank line is Markdown to markdown-it after it), a footnote (an inline `^[…]` or a definition
-  `[^label]:`, which markdown-it moves to the footnotes section or drops), or a `<`
+  `[^label]:`, which markdown-it moves to the footnotes section or drops) when the construct's text as written also
+  holds a `<` before a letter, `!`, `?` or `/` other than its own start and end tag and a `<details>`'s summary
+  pair (a plain footnote moves no tag, so it gets no check), or a `<`
   of text before a letter, `!`, `?` or `/`, outside code and
   outside what markdown-it also reads as text (an escape, an autolink, the destination or title of a link it reads
   as that link, a link reference definition it reads as lezer does), which lezer reads as text but markdown-it may
