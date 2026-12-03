@@ -733,6 +733,23 @@ describe('HTML block widget in a mounted editor', () => {
   )
 
   it.each([
+    '- [ ] pack `[unused]`',
+    'math $[unused]$',
+    'see <https://a.example/[unused]>',
+    'a <span title="[unused]">b</span>',
+  ])('keeps an opened details widget holding %j when the definition labelled as its bracketed text changes', (body) => {
+    const doc = `<details>\n<summary>S</summary>\n\n${body}\n\n</details>\n\n[unused]: https://a.example`
+    const mounted = mountEditor(doc)
+    editor = mounted.editor
+    const details = mounted.parent.querySelector('.cm-lp-html-block details') as HTMLDetailsElement
+    details.open = true
+    const at = editor.view.state.doc.toString().lastIndexOf('a.example')
+    editor.view.dispatch({ changes: { from: at, to: at + 1, insert: 'b' } })
+    expect(mounted.parent.querySelector('.cm-lp-html-block details')).toBe(details)
+    expect(details.open).toBe(true)
+  })
+
+  it.each([
     'see [docs](./docs.md)',
     'see [docs](<./a b.md> "Title")',
     'see [docs][r]',

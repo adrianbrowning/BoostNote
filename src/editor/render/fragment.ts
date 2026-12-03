@@ -194,14 +194,30 @@ export function readDefinitions(note: string): NoteDefinitions {
 }
 
 /**
- * The text of each inline token markdown-it's block rules read in `source` alone, as `renderMarkdownFragment` reads
- * it, in order: the inline text of each paragraph, heading and table cell, with container marks stripped. It is what
- * markdown-it's inline rules read, each ending where its block or cell ends; an HTML block holds none.
+ * The labels, normalized as markdown-it normalizes them (`normalizeReference`), that markdown-it's link and image
+ * rules look up as a reference in `source` read alone, as `renderMarkdownFragment` reads it: `source` is read twice
+ * with link references that record each label read, once with no label resolving and once with every label
+ * resolving. markdown-it's other inline rules read a code span, inline math, an autolink or inline HTML first, so a
+ * bracket in one gives no label. Which labels it looks up hangs on which resolve (a resolved link inside a link text
+ * keeps the outer text from being a link, a resolved reference link keeps its text from being read as other
+ * inline content), so the two reads together give the labels a read with the note's definitions looks up.
  */
-export function inlineTexts(source: string): string[] {
-  const tokens: Token[] = []
-  linkified.block.parse(source.replaceAll('\0', '\uFFFD'), linkified, {}, tokens)
-  return tokens.filter((token) => token.type === 'inline').map((token) => token.content)
+export function lookedUpReferences(source: string): string[] {
+  const labels = new Set<string>()
+  const text = source.replaceAll('\0', '\uFFFD')
+  for (const resolved of [undefined, { href: '', title: '' }]) {
+    const references = new Proxy<NonNullable<Env['references']>>(
+      {},
+      {
+        get(_target, label) {
+          if (typeof label === 'string') labels.add(label)
+          return resolved
+        },
+      },
+    )
+    linkified.parse(text, { references })
+  }
+  return [...labels]
 }
 
 /** A link label as markdown-it normalizes it to look up a reference definition (`NoteDefinitions.references`). */
