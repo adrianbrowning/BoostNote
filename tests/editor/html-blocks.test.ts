@@ -428,15 +428,19 @@ describe('HTML block widgets', () => {
 
   it('finds the HTML constructs of a note in time that does not grow with the number of opener tag names', () => {
     const names = HTML_POLICY.allowedTags.filter((name) => !VOID_ELEMENTS.has(name) && name !== 'col').slice(0, 64)
+    const maxLength = Math.max(...names.map((name) => name.length))
     const counts: Record<number, number> = {}
+    const lengths: Record<number, number> = {}
     const ratio = growthRatio(
       (count) => {
-        // 64 HTML blocks after 4000 paragraphs in every note; only the number of distinct names changes.
+        // 64 HTML blocks of one length after 4000 paragraphs in every note; only the number of distinct names changes.
         const blocks = Array.from({ length: 64 }, (_, i) => {
           const name = names[i % count] as string
-          return `<${name}>\nx\n</${name}>`
+          return `<${name}>\n${'x'.repeat(1 + 2 * (maxLength - name.length))}\n</${name}>`
         })
-        return { count, state: parsed(`${'Some text here.\n\n'.repeat(4000)}${blocks.join('\n\n')}\n\nafter`) }
+        const text = `${'Some text here.\n\n'.repeat(4000)}${blocks.join('\n\n')}\n\nafter`
+        lengths[count] = text.length
+        return { count, state: parsed(text) }
       },
       ({ count, state }) => {
         counts[count] = htmlConstructs(state).length
@@ -444,6 +448,7 @@ describe('HTML block widgets', () => {
       16,
     )
     expect(counts).toEqual({ 16: 64, 64: 64 })
+    expect(lengths[16]).toBe(lengths[64])
     // A scan per name gives about 4 for 4x the names, one scan for all names about 1.
     expect(ratio).toBeLessThan(2)
   })
