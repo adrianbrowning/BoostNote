@@ -353,7 +353,7 @@ function nameTagStarts(html: string, names: ReadonlySet<string>): Map<string, nu
  * (`matchedTagRanges`) does not render.
  */
 function elementConstructs(
-  { html, blocks, scopes, wrappers, textMarkup }: StandIn,
+  { html, blocks, scopes, wrappers, textMarkup, footnotes }: StandIn,
   restarts: readonly number[],
   name: string,
   tagStarts: readonly number[],
@@ -509,7 +509,11 @@ function elementConstructs(
     const endTag = firstIndex(tags, after, (tag) => tag.start)
     const unsureTag = unsure[firstIndex(unsure, start, (at) => at)] ?? Number.POSITIVE_INFINITY
     const markup = textMarkup[firstIndex(textMarkup, start, (at) => at)] ?? Number.POSITIVE_INFINITY
-    constructs.push({ from, to: end, renders: matched(firstTag, endTag), unsure: unsureTag < after || markup < after })
+    const footnote = footnotes[firstIndex(footnotes, start, (at) => at)] ?? Number.POSITIVE_INFINITY
+    // Tags other than the construct's own: its start tag and, once a tag closed it, that end tag.
+    const otherTags = endTag - firstTag - (isVoid || to === undefined ? 1 : 2)
+    const unsureNow = unsureTag < after || markup < after || (footnote < after && otherTags > 0)
+    constructs.push({ from, to: end, renders: matched(firstTag, endTag), unsure: unsureNow })
   }
   return constructs
 }
@@ -518,8 +522,8 @@ function elementConstructs(
  * A construct of one element (`elementConstructs`); `renders` is false when its tags keep it source (an `input` the
  * sanitizer drops among them), and `unsure` is true when the stand-in alone cannot tell that its widget keeps its
  * text: it holds a tag that starts in one block and ends in a later one, where markdown-it may write a quote that
- * ends an attribute value elsewhere, a `<` of text that may start markup markdown-it reads as HTML, or a footnote
- * whose HTML markdown-it writes out of place (`StandIn.textMarkup`).
+ * ends an attribute value elsewhere, a `<` of text that may start markup markdown-it reads as HTML (`StandIn.textMarkup`),
+ * or a footnote among other markup, which markdown-it may write out of place (`StandIn.footnotes`).
  */
 interface FoundConstruct extends HtmlConstruct {
   renders: boolean
@@ -634,16 +638,21 @@ interface StandIn {
    * comment in the title of a link or image whose destination markdown-it refuses, or of a link right after an
    * unescaped `^`, which markdown-it reads as an inline footnote), or HTML that lezer reads in an image's label, which
    * the stand-in writes as text, as markdown-it writes it into the `alt` attribute. A link reference definition that
-   * holds such a `<` and that markdown-it does not read as lezer does (`readsDefinition`) adds one offset, where it
-   * would be, and so does one whose label starts with `^` (a footnote definition to markdown-it), a top-level block
-   * other than HTML or code that holds a footnote (`FOOTNOTE`), at its start, which markdown-it moves to the
-   * footnotes section, and so does each block that starts in the HTML block markdown-it reads from a self-closing tag
-   * line paragraph, from
+   * holds such a `<` and that markdown-it does not read as lezer does (`readsDefinition`), or whose label starts with
+   * `^` (a footnote definition to markdown-it), adds one offset, where it would be, and so does each block that starts
+   * in the HTML block markdown-it reads from a self-closing tag line paragraph, from
    * that line to the first blank line below it (`selfClosingRunEnd`), at the start of that block, unless lezer reads
    * that block as an HTML block that ends there too: markdown-it reads that block as part of the paragraph's HTML
    * block, code and all, and what follows the blank line as Markdown, though a lezer block may run on through it.
    */
   textMarkup: number[]
+  /**
+   * Where each top-level block other than HTML or code that holds a footnote (`FOOTNOTE`) starts, and each footnote
+   * definition, ascending. markdown-it moves a footnote to the footnotes section, so a construct holding one gets the
+   * rendered check when it also holds markup besides its own tags, which the footnote may carry out of place
+   * (`elementConstructs`); a footnote among no other markup moves no tag, so its construct needs no check.
+   */
+  footnotes: number[]
 }
 
 /**
@@ -660,6 +669,7 @@ function standInHtml(state: EditorState): StandIn {
   const scopes: StandInScope[] = []
   const wrappers: number[] = []
   const textMarkup: number[] = []
+  const footnotes: number[] = []
   /** The scopes the walk is in, innermost last. */
   const inScopes: StandInScope[] = []
   /** The document offset up to which the text of the nodes entered is in `html`. */
@@ -705,11 +715,12 @@ function standInHtml(state: EditorState): StandIn {
         // A definition in a self-closing tag line's HTML block is part of that block to markdown-it.
         if (
           node.from <= runEnd ||
-          read(node.from, node.from + 2) === '[^' ||
-          (/<[A-Za-z!?/]/.test(read(node.from, node.to)) && !readsDefinition(state, node, read))
+          (/<[A-Za-z!?/]/.test(read(node.from, node.to)) &&
+            (read(node.from, node.from + 2) === '[^' || !readsDefinition(state, node, read)))
         ) {
           textMarkup.push(html.length)
         }
+        if (read(node.from, node.from + 2) === '[^') footnotes.push(html.length)
         at = node.to
         return false
       }
@@ -737,7 +748,7 @@ function standInHtml(state: EditorState): StandIn {
           !(htmlParagraph || HTML_NODES[node.name] || TEXT_NODES[node.name]) &&
           FOOTNOTE.test(source.slice(node.from, node.to))
         ) {
-          textMarkup.push(html.length)
+          footnotes.push(html.length)
         }
       }
       if (imageDepth > 0 && HTML_NODES[node.name]) {
@@ -775,7 +786,7 @@ function standInHtml(state: EditorState): StandIn {
       close(node)
     },
   })
-  return { html, blocks, scopes, wrappers, textMarkup }
+  return { html, blocks, scopes, wrappers, textMarkup, footnotes }
 }
 
 /**

@@ -580,6 +580,28 @@ describe('HTML block widgets', () => {
   })
 
   it.each([
+    ['an inline footnote', '<div align="center">\n\ntyping here^[a note] after.\n\n</div>\n\nafter'],
+    [
+      'a footnote reference and definition',
+      '<div align="center">\n\ntyping here[^1]\n\n[^1]: A note.\n\n</div>\n\nafter',
+    ],
+  ])(
+    'renders no construct with markdown-it for its check while typing inside one holding %s with no HTML',
+    (_, doc) => {
+      // Sources no other test checks, so none comes from an earlier pass.
+      let state = parsed(doc)
+      expect(htmlConstructs(state)).toHaveLength(1)
+      expect(freshConstructChecks()).toBe(0)
+      for (const char of 'ab') {
+        const at = state.doc.toString().indexOf(' here')
+        state = state.update({ changes: { from: at, insert: char } }).state
+        expect(htmlConstructs(state)).toHaveLength(1)
+        expect(freshConstructChecks()).toBe(0)
+      }
+    },
+  )
+
+  it.each([
     ['an HTML block directly', '<div align="center">\n\ntyping here\n\n<img src="placeholder.png" />\n</div>\n\nafter'],
     ['a blank line', '<div align="center">\n\n<img src="placeholder.png" />\n\ntyping here\n\n</div>\n\nafter'],
     [
