@@ -264,6 +264,7 @@ describe('HTML block widgets', () => {
     '<details>\n<summary>S</summary>\n\n![logo <b>](x.png) text</b>\n\n</details>',
     '<div>\n\n[^1]: <b>note\n\nbold</b> here\n\n</div>',
     '<div>\n\n[^1]: note\n<b>x\n\nbold</b> here\n\n</div>',
+    '<div>\n\n[^1]: note\nmore\n<b>x\n\nbold</b> here\n\n</div>',
     '<div>\n\ntext\n[^1]: <b>note\n\nbold</b> here\n\n</div>',
     '<div>\n\n> [^1]: <b>note\n\nbold</b> here\n\n</div>',
     '<div>\n\n- [^1]: <b>note\n\nbold</b> here\n\n</div>',
