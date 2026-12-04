@@ -6,6 +6,7 @@ import { isModClick, modClickLink } from '../links.ts'
 import { type FragmentOptions, renderMarkdownFragment } from '../render/fragment.ts'
 import { renderMath } from '../render/math.ts'
 import { cachedMermaid, type MermaidResult, mermaidNodes, renderMermaid } from '../render/mermaid.ts'
+import type { KeyedDefinitions } from './inline-html.ts'
 import { setEditorFocused } from './selection.ts'
 
 /** `•` in place of a `-`/`*`/`+` bullet when the cursor is elsewhere. */
@@ -155,7 +156,7 @@ function isDisclosureSummary(summary: Element): boolean {
 /**
  * A `tag` element of class `className` and `cm-lp-rendered` holding `source`, rendered with `renderMarkdownFragment`
  * and the `user-content-` id prefix, so a note id cannot become a `window` property of the app document
- * (`window.boostnote`). The details and inline HTML widgets build their elements here; `TableWidget` sets its own
+ * (`window.boostnote`). The HTML block and inline HTML widgets build their elements here; `TableWidget` sets its own
  * escaped table HTML (`renderInlineMarkdown`).
  */
 function renderNoteHtml(
@@ -191,29 +192,43 @@ function toggle(summary: HTMLElement): void {
 const ARROW_KEYS: Record<string, true> = { ArrowUp: true, ArrowDown: true, ArrowLeft: true, ArrowRight: true }
 
 /**
- * A top-level `<details>` construct rendered with `renderMarkdownFragment`. Toggling is view-only: a click on a
- * summary, or Enter or Space on a focused one, opens or closes its disclosure in the widget DOM and never edits
- * the document or moves the cursor; a click on a summary nested in another toggles only the inner one. A click
- * elsewhere in the widget, or an arrow key on any focused element in it, puts the cursor at the construct's
- * start, which shows its source. A summary is the first `<summary>` of its `<details>`; a later one is body
- * content, and a `<details>` with none gets a `Details` summary, the label the browser shows for it. The editor
- * sees only a mousedown or click outside a summary (so `openLinkOnModClick` keeps a plain click on a body link
+ * A top-level HTML construct (`htmlConstructs`: a `<div>`, `<p>`, raw `<table>`, block `<img>`, `<details>` and the
+ * other allow-listed elements) rendered with `renderMarkdownFragment` and the note's definitions (`noteDefinitions`),
+ * so a reference link or image in it whose definition is elsewhere in the note renders as in the export. A widget whose
+ * source holds no `[` gets no definitions (`NO_DEFINITIONS`), as it can hold no reference link or image; the widget
+ * renders again when the note's link reference definitions change only when its source holds a `[`, and never when
+ * only the footnote definitions do (its footnotes come from its own source), so an opened `<details>` stays open
+ * across definition edits it cannot use. A click in the widget outside a summary, or an arrow key on any focused
+ * element in it, puts the cursor at the construct's start, which shows its source.
+ * Toggling a `<details>` in it is view-only: a click on a summary, or Enter or Space on a focused one, opens or
+ * closes its disclosure in the widget DOM and never edits the document or moves the cursor; a click on a summary
+ * nested in another toggles only the inner one. A summary is the first `<summary>` of its `<details>`; a later one
+ * is body content, and a `<details>` with none gets a `Details` summary, the label the browser shows for it. The
+ * editor sees only a mousedown or click outside a summary (so `openLinkOnModClick` keeps a plain click on a body link
  * from navigating), a Cmd/Ctrl-press on a link anywhere in the widget (so `openLinkOnModClick` opens it through
  * `onOpenLink`) and a drop (so a dropped image goes into the note). Other keys, input and clipboard events on a
  * focused summary or body link never reach the editor.
  */
-export class DetailsWidget extends WidgetType {
+export class HtmlBlockWidget extends WidgetType {
   constructor(
     readonly source: string,
     readonly resolveAssetUrl: (relPath: string) => string,
+    readonly note: KeyedDefinitions,
   ) {
     super()
   }
-  eq(other: DetailsWidget): boolean {
-    return other.source === this.source && other.resolveAssetUrl === this.resolveAssetUrl
+  eq(other: HtmlBlockWidget): boolean {
+    return (
+      other.source === this.source &&
+      other.resolveAssetUrl === this.resolveAssetUrl &&
+      other.note.referencesVersion === this.note.referencesVersion
+    )
   }
   toDOM(view: EditorView): HTMLElement {
-    const wrap = renderNoteHtml(view, 'div', 'cm-lp-details', this.source, { resolveAssetUrl: this.resolveAssetUrl })
+    const wrap = renderNoteHtml(view, 'div', 'cm-lp-html-block', this.source, {
+      resolveAssetUrl: this.resolveAssetUrl,
+      definitions: this.note.definitions,
+    })
     const showSource = () => {
       view.dispatch({
         selection: { anchor: view.posAtDOM(wrap) },

@@ -86,11 +86,11 @@ test('a Mermaid diagram and highlighted code in the Markdown tour', async ({ doc
   await docsApp.shot('write-notes-diagram')
 })
 
-test('HTML in the Markdown tour: inline keys and an open details section', async ({ docsApp }) => {
+test('HTML in the Markdown tour: inline keys, an open details section and a div block', async ({ docsApp }) => {
   const { page } = docsApp
   await page.locator('[data-note="Markdown tour.md"]').click()
   await expect(page.locator('[data-note-title]')).toHaveText('Markdown tour')
-  const details = page.locator('[data-editor] .cm-lp-details')
+  const details = page.locator('[data-editor] .cm-lp-html-block').filter({ has: page.locator('details') })
   const scroller = page.locator('[data-editor] .cm-scroller')
   // The cursor stays at the top of the note, outside the HTML, so its widgets render.
   await expect(async () => {
@@ -98,7 +98,9 @@ test('HTML in the Markdown tour: inline keys and an open details section', async
     await expect(details.getByText('Packing list', { exact: true })).toBeVisible({ timeout: 500 })
   }).toPass({ timeout: 20_000 })
   await expect(page.locator('[data-editor] .cm-lp-inline-html kbd').first()).toBeVisible()
-  await details.evaluate((element) => element.scrollIntoView({ block: 'end' }))
+  const div = page.locator('[data-editor] .cm-lp-html-block').filter({ hasText: 'Have a great trip!' })
+  await expect(div.locator('strong')).toHaveText('great')
+  await div.evaluate((element) => element.scrollIntoView({ block: 'end' }))
   await docsApp.shot('write-notes-html')
 })
 

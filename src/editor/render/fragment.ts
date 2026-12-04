@@ -17,14 +17,43 @@ export interface FragmentOptions {
    * as in the export.
    */
   linkify?: boolean
+  /**
+   * The note's definitions (`readDefinitions`), so a reference link or image in `source` whose definition is
+   * elsewhere in the note renders as in the export. Only the link references are read: a footnote reference still
+   * renders against the definitions in `source` alone. Unset, `source` renders with its own definitions only.
+   */
+  definitions?: NoteDefinitions
 }
 
 /** Per-render state handed to the markdown-it rules through `env`. */
 interface FragmentEnv extends Env {
   /** TeX of each math slot and whether it is display math, rendered with KaTeX after sanitising. */
   math: { tex: string; display: boolean }[]
-  /** Random per render, so a note cannot forge a slot token. */
+  /** Random per render, so a note cannot forge a slot token or a note HTML mark. */
   nonce: string
+  /** Wraps the HTML of each `html_block` and `html_inline` token in note HTML marks (`fragmentHtml`). */
+  marks?: boolean
+}
+
+/**
+ * Around the note's own HTML in a render that `fragmentHtml` marks: `\uE002` and `\uE003` (private-use characters,
+ * none of `<`, `>` or a quote), each followed by the render's nonce, so no note text, entity or definition can forge
+ * one.
+ */
+const NOTE_HTML_START = '\uE002'
+const NOTE_HTML_END = '\uE003'
+
+/** Six random bytes as hex, for one render (`FragmentEnv.nonce`). */
+function randomNonce(): string {
+  return [...crypto.getRandomValues(new Uint8Array(6))].map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+/** An `html_block` or `html_inline` token's HTML as markdown-it writes it, marked when `env` asks for it. */
+function noteHtml(tokens: Token[], index: number, _options: unknown, env?: Env): string {
+  const content = tokens[index]?.content ?? ''
+  const fragmentEnv = env as FragmentEnv | undefined
+  if (!fragmentEnv?.marks) return content
+  return `${NOTE_HTML_START}${fragmentEnv.nonce}${content}${NOTE_HTML_END}${fragmentEnv.nonce}`
 }
 
 function slot(env: FragmentEnv, tex: string, display: boolean): string {
@@ -34,8 +63,8 @@ function slot(env: FragmentEnv, tex: string, display: boolean): string {
 
 /**
  * A markdown-it instance for the live preview: the note configuration with linkify on or off, the editor's math and
- * fence rules, and each `html_inline` token's offset. Built once per linkify setting, so no call changes the
- * options of an instance another call uses.
+ * fence rules, each `html_inline` token's offset, and the note HTML marks of `fragmentHtml`. Built once per linkify
+ * setting, so no call changes the options of an instance another call uses.
  */
 function createFragmentMarkdownIt(linkify: boolean): MarkdownIt {
   const md = createMarkdownIt().set({ linkify })
@@ -51,6 +80,8 @@ function createFragmentMarkdownIt(linkify: boolean): MarkdownIt {
     if (!silent && token) token.meta = { from }
     return true
   })
+  md.renderer.rules.html_block = noteHtml
+  md.renderer.rules.html_inline = noteHtml
   // `env` is always the `FragmentEnv` that `renderMarkdownFragment` passes to `render`.
   md.renderer.rules.math_inline = (tokens, index, _options, env) => {
     const token = tokens[index]
@@ -81,23 +112,69 @@ const unlinkified = createFragmentMarkdownIt(false)
  * fenced code other than ```` ```math ```` (mermaid included) stays escaped text in `<pre class="code-block">`
  * without syntax colours, and a ```` ```math ```` fence renders as KaTeX block math, as in the export.
  * Math is rendered with the editor's KaTeX call and inserted after sanitising, through slot tokens
- * carrying a per-render random nonce. A footnote reference renders against the definitions in `source` alone.
+ * carrying a per-render random nonce. A reference link or image renders against `definitions` (the note's) and the
+ * definitions in `source`; a footnote reference renders against the definitions in `source` alone.
  * With `inline` set, `source` renders as inline content, as markdown-it renders the text of a paragraph, and an
  * inline footnote (`^[…]`) as its reference alone, with no footnotes section; with `linkify: false`, it renders
  * with linkify off, as markdown-it renders text inside a link.
  */
 export function renderMarkdownFragment(source: string, options: FragmentOptions): DocumentFragment {
-  const nonce = [...crypto.getRandomValues(new Uint8Array(6))].map((b) => b.toString(16).padStart(2, '0')).join('')
+  const nonce = randomNonce()
   const env: FragmentEnv = { math: [], nonce }
-  const md = options.linkify === false ? unlinkified : linkified
-  // In inline mode only the inline token renders: the footnote plugin appends a footnotes section after it for an
-  // inline footnote (`^[…]`), which would show inside the line.
-  const html = options.inline
-    ? md.renderer.render(md.parseInline(source, env).slice(0, 1), md.options, env)
-    : md.render(source, env)
+  const html = markdownHtml(source, options, env)
   const fragment = sanitizeHtmlFragment(html, { image: options.resolveAssetUrl, idPrefix: options.idPrefix })
   if (env.math.length > 0) fillMathSlots(fragment, env)
   return fragment
+}
+
+/** markdown-it's HTML for a fragment (`fragmentHtml`) and where the note's own HTML is in it. */
+export interface FragmentHtml {
+  html: string
+  /**
+   * Where each `html_block` and `html_inline` token's HTML (the note's HTML as written, and a task list item's
+   * checkbox) starts and ends in `html`, as flat start, end pairs, ascending; markdown-it writes every other tag.
+   */
+  noteHtml: number[]
+}
+
+/**
+ * The HTML that `renderMarkdownFragment` sanitizes for `source` with these options, before sanitising: markdown-it's
+ * output with each math formula as a slot token, which holds no `<`, `>` or quote, and where the note's own HTML is in
+ * it. The marks it renders with to find that HTML carry a per-render nonce and are taken out again, so `html` is the
+ * widget's HTML.
+ */
+export function fragmentHtml(
+  source: string,
+  options: Pick<FragmentOptions, 'definitions' | 'inline' | 'linkify'>,
+): FragmentHtml {
+  const nonce = randomNonce()
+  const marked = markdownHtml(source, options, { math: [], nonce, marks: true })
+  // The marks alternate, as no note HTML renders inside another: odd pieces are the note's HTML.
+  const pieces = marked.split(new RegExp(`[${NOTE_HTML_START}${NOTE_HTML_END}]${nonce}`))
+  const noteHtml: number[] = []
+  let length = 0
+  pieces.forEach((piece, index) => {
+    if (index % 2 === 1) noteHtml.push(length, length + piece.length)
+    length += piece.length
+  })
+  return { html: pieces.join(''), noteHtml }
+}
+
+/** markdown-it's HTML for `source` (`renderMarkdownFragment`), its math slots recorded in `env`. */
+function markdownHtml(
+  source: string,
+  options: Pick<FragmentOptions, 'definitions' | 'inline' | 'linkify'>,
+  env: FragmentEnv,
+): string {
+  // A layer over the note's references, not a copy (constant time per render): markdown-it reads the inherited
+  // entries and adds the definitions it reads in `source` to the layer, leaving the note's object unchanged.
+  if (options.definitions) env.references = Object.create(options.definitions.references)
+  const md = options.linkify === false ? unlinkified : linkified
+  // In inline mode only the inline token renders: the footnote plugin appends a footnotes section after it for an
+  // inline footnote (`^[…]`), which would show inside the line.
+  return options.inline
+    ? md.renderer.render(md.parseInline(source, env).slice(0, 1), md.options, env)
+    : md.render(source, env)
 }
 
 /** The definitions of a note that markdown-it reads in every block of it: link references and footnotes. */

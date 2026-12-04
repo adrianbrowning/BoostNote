@@ -488,17 +488,17 @@ describe('details widget', () => {
 
   it('renders a closed disclosure with the rendered Markdown, open when the source has open', () => {
     const { editor, parent } = mount(DOC)
-    const details = parent.querySelector('.cm-lp-details details')
+    const details = parent.querySelector('.cm-lp-html-block details')
     expect(details?.querySelector('summary')?.textContent).toBe('More')
     expect(details?.querySelector('strong')?.textContent).toBe('bold')
     expect(details?.hasAttribute('open')).toBe(false)
     editor.setDoc(DOC.replace('<details>', '<details open>'))
-    expect(parent.querySelector('.cm-lp-details details')?.hasAttribute('open')).toBe(true)
+    expect(parent.querySelector('.cm-lp-html-block details')?.hasAttribute('open')).toBe(true)
   })
 
   it('toggles on a summary click without changing the document or moving the cursor', () => {
     const { editor, parent, onChange } = mountFocused(DOC)
-    const summary = parent.querySelector<HTMLElement>('.cm-lp-details summary')
+    const summary = parent.querySelector<HTMLElement>('.cm-lp-html-block summary')
     const details = summary?.parentElement
     if (!summary || !details) throw new Error('no details widget')
     for (const open of [true, false]) {
@@ -507,14 +507,14 @@ describe('details widget', () => {
     }
     expect(editor.view.state.doc.toString()).toBe(DOC)
     expect(editor.view.state.selection.main.head).toBe(DOC.length)
-    expect(parent.querySelector('.cm-lp-details')).not.toBeNull()
+    expect(parent.querySelector('.cm-lp-html-block')).not.toBeNull()
     expect(onChange).not.toHaveBeenCalled()
   })
 
   it('gives a details with no summary a Details summary that toggles on a click', () => {
     const doc = 'Intro\n\n<details>\n\nbody\n\n</details>\n\nend'
     const { editor, parent, onChange } = mountFocused(doc)
-    const summary = parent.querySelector<HTMLElement>('.cm-lp-details details > summary')
+    const summary = parent.querySelector<HTMLElement>('.cm-lp-html-block details > summary')
     const details = summary?.parentElement
     if (!summary || !details) throw new Error('no summary in the details widget')
     expect(summary.textContent).toBe('Details')
@@ -525,17 +525,17 @@ describe('details widget', () => {
     }
     expect(editor.view.state.doc.toString()).toBe(doc)
     expect(editor.view.state.selection.main.head).toBe(doc.length)
-    expect(parent.querySelector('.cm-lp-details')).not.toBeNull()
+    expect(parent.querySelector('.cm-lp-html-block')).not.toBeNull()
     expect(onChange).not.toHaveBeenCalled()
   })
 
   it('moves the cursor into the construct on a click outside the summary; an edit undoes to the original', () => {
     const { editor, parent, focus } = mountFocused(DOC)
-    const body = parent.querySelector('.cm-lp-details strong')
+    const body = parent.querySelector('.cm-lp-html-block strong')
     body?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }))
     expect(focus).toHaveBeenCalled()
     expect(editor.view.state.selection.main.head).toBe(DOC.indexOf('<details>'))
-    expect(parent.querySelector('.cm-lp-details')).toBeNull()
+    expect(parent.querySelector('.cm-lp-html-block')).toBeNull()
     const lines = [...parent.querySelectorAll('.cm-line')].map((line) => line.textContent)
     const first = lines.indexOf('<details>')
     expect(lines.slice(first, first + DETAILS.split('\n').length)).toEqual(DETAILS.split('\n'))
@@ -547,7 +547,7 @@ describe('details widget', () => {
 
   it('makes the summary focusable; Enter and Space on it toggle without changing the document', () => {
     const { editor, parent } = mountFocused(DOC)
-    const summary = parent.querySelector<HTMLElement>('.cm-lp-details summary')
+    const summary = parent.querySelector<HTMLElement>('.cm-lp-html-block summary')
     const details = summary?.parentElement
     if (!summary || !details) throw new Error('no details widget')
     expect(summary.tabIndex).toBe(0)
@@ -564,12 +564,12 @@ describe('details widget', () => {
     '%s on a focused summary moves the cursor into the construct and shows its source',
     (key) => {
       const { editor, parent, focus } = mountFocused(DOC)
-      const summary = parent.querySelector<HTMLElement>('.cm-lp-details summary')
+      const summary = parent.querySelector<HTMLElement>('.cm-lp-html-block summary')
       if (!summary) throw new Error('no details widget')
       press(summary, key)
       expect(focus).toHaveBeenCalled()
       expect(editor.view.state.selection.main.head).toBe(DOC.indexOf('<details>'))
-      expect(parent.querySelector('.cm-lp-details')).toBeNull()
+      expect(parent.querySelector('.cm-lp-html-block')).toBeNull()
       expect(editor.view.state.doc.toString()).toBe(DOC)
     },
   )
@@ -577,7 +577,7 @@ describe('details widget', () => {
   it('treats a later <summary> as body content: a click on it shows the source, the first one toggles', () => {
     const doc = '<details open>\n<summary>First</summary>\n<summary>Second</summary>\n\nbody\n\n</details>\n\nend'
     const { editor, parent, focus } = mountFocused(doc)
-    const [first, second] = parent.querySelectorAll<HTMLElement>('.cm-lp-details summary')
+    const [first, second] = parent.querySelectorAll<HTMLElement>('.cm-lp-html-block summary')
     const details = first?.parentElement
     if (!first || !second || !details) throw new Error('no details widget with two summaries')
     expect(second.hasAttribute('tabindex')).toBe(false)
@@ -592,7 +592,7 @@ describe('details widget', () => {
     expect(details.hasAttribute('open')).toBe(true)
     expect(focus).toHaveBeenCalled()
     expect(editor.view.state.selection.main.head).toBe(0)
-    expect(parent.querySelector('.cm-lp-details')).toBeNull()
+    expect(parent.querySelector('.cm-lp-html-block')).toBeNull()
     expect(editor.view.state.doc.toString()).toBe(doc)
   })
 
@@ -601,9 +601,9 @@ describe('details widget', () => {
     /** Mounts `doc`, opens the disclosure and returns the body link. */
     function openLink() {
       const { editor, parent, focus } = mountFocused(doc)
-      const summary = parent.querySelector('.cm-lp-details summary')
+      const summary = parent.querySelector('.cm-lp-html-block summary')
       if (summary) clickAt(summary)
-      const link = parent.querySelector<HTMLElement>('.cm-lp-details details[open] a[href]')
+      const link = parent.querySelector<HTMLElement>('.cm-lp-html-block details[open] a[href]')
       if (!link) throw new Error('no link in the open body')
       return { editor, parent, link, focus }
     }
@@ -624,7 +624,7 @@ describe('details widget', () => {
         press(link, key)
         expect(focus).toHaveBeenCalled()
         expect(editor.view.state.selection.main.head).toBe(0)
-        expect(parent.querySelector('.cm-lp-details')).toBeNull()
+        expect(parent.querySelector('.cm-lp-html-block')).toBeNull()
         expect(editor.view.state.doc.toString()).toBe(doc)
       },
     )
@@ -634,8 +634,8 @@ describe('details widget', () => {
     const onOpenLink = vi.fn()
     const doc = '<details>\n<summary>See <a href="../docs.md">docs</a></summary>\n\nbody\n\n</details>\n\nend'
     const { editor, parent } = mountFocused(doc, { onOpenLink })
-    const link = parent.querySelector('.cm-lp-details summary a[href]')
-    const details = parent.querySelector('.cm-lp-details details')
+    const link = parent.querySelector('.cm-lp-html-block summary a[href]')
+    const details = parent.querySelector('.cm-lp-html-block details')
     if (!link || !details) throw new Error('no link in the summary')
     clickAt(link, { metaKey: true })
     expect(onOpenLink).toHaveBeenCalledWith('../docs.md')
@@ -645,13 +645,13 @@ describe('details widget', () => {
 
   it('keeps an opened disclosure open after an edit elsewhere in the note', () => {
     const { editor, parent } = mountFocused(DOC)
-    const summary = parent.querySelector('.cm-lp-details summary')
+    const summary = parent.querySelector('.cm-lp-html-block summary')
     if (!summary) throw new Error('no details widget')
     clickAt(summary)
-    const details = parent.querySelector('.cm-lp-details details')
+    const details = parent.querySelector('.cm-lp-html-block details')
     expect(details?.hasAttribute('open')).toBe(true)
     editor.view.dispatch({ changes: { from: DOC.length, insert: 'x' } })
-    expect(parent.querySelector('.cm-lp-details details')).toBe(details)
+    expect(parent.querySelector('.cm-lp-html-block details')).toBe(details)
     expect(details?.hasAttribute('open')).toBe(true)
   })
 
@@ -659,7 +659,7 @@ describe('details widget', () => {
     const doc =
       '<details>\n<summary>outer <details><summary>inner</summary>inner body</details></summary>\n\nbody\n\n</details>\n\nend'
     const { parent } = mountFocused(doc)
-    const [outer, inner] = parent.querySelectorAll('.cm-lp-details details')
+    const [outer, inner] = parent.querySelectorAll('.cm-lp-html-block details')
     const innerSummary = inner?.querySelector('summary')
     if (!outer || !inner || !innerSummary) throw new Error('no nested details in a summary')
     clickAt(innerSummary)
@@ -677,7 +677,7 @@ describe('details widget', () => {
     const drop = new DragEvent('drop', { bubbles: true, cancelable: true })
     // happy-dom's DragEvent leaves `dataTransfer` out of its init.
     Object.defineProperty(drop, 'dataTransfer', { value: data })
-    parent.querySelector('.cm-lp-details strong')?.dispatchEvent(drop)
+    parent.querySelector('.cm-lp-html-block strong')?.dispatchEvent(drop)
     expect(saveAsset).toHaveBeenCalledOnce()
     expect(drop.defaultPrevented).toBe(true)
   })
@@ -687,7 +687,7 @@ describe('details widget', () => {
       '<details open>\n<summary>More</summary>\n\n![cat](cat.png)\n\n</details>\n\nend',
     )
     const measure = vi.spyOn(editor.view, 'requestMeasure')
-    parent.querySelector('.cm-lp-details img')?.dispatchEvent(new Event('load'))
+    parent.querySelector('.cm-lp-html-block img')?.dispatchEvent(new Event('load'))
     expect(measure).toHaveBeenCalled()
   })
 
@@ -696,8 +696,8 @@ describe('details widget', () => {
     const doc =
       '<details>\n<summary>More</summary>\n\n![cat](./note.assets/cat.png) [other](../other.md)\n\n</details>\n\nend'
     const { editor, parent } = mountFocused(doc, { onOpenLink })
-    expect(parent.querySelector('.cm-lp-details img')?.getAttribute('src')).toBe('asset:./note.assets/cat.png')
-    const link = parent.querySelector('.cm-lp-details a[href]')
+    expect(parent.querySelector('.cm-lp-html-block img')?.getAttribute('src')).toBe('asset:./note.assets/cat.png')
+    const link = parent.querySelector('.cm-lp-html-block a[href]')
     if (!link) throw new Error('no link in the widget')
     link.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, metaKey: true }))
     expect(onOpenLink).toHaveBeenCalledWith('../other.md')
@@ -709,7 +709,7 @@ describe('details widget', () => {
 
   it('prefixes ids inside the widget with user-content-', () => {
     const { parent } = mount('<details>\n<summary>More</summary>\n\n<a id="boostnote">x</a>\n\n</details>\n\nend')
-    expect(parent.querySelector('.cm-lp-details a')?.id).toBe('user-content-boostnote')
+    expect(parent.querySelector('.cm-lp-html-block a')?.id).toBe('user-content-boostnote')
     expect(document.getElementById('boostnote')).toBeNull()
   })
 })

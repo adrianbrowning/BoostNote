@@ -75,7 +75,7 @@ function copyElement(element: Element, to: Node, hooks: SanitizeHooks, iframeDep
     } else copyChildren(element, to, hooks, iframeDepth)
     return
   }
-  if (tag === 'input' && element.getAttribute('type') !== HTML_POLICY.inputType) return
+  if (tag === 'input' && !keepsInput(element.getAttribute('type'))) return
   const copy = document.createElement(tag)
   for (const name of element.getAttributeNames()) {
     let value = allowedValue(tag, name, element.getAttribute(name) ?? '')
@@ -93,6 +93,11 @@ function copyElement(element: Element, to: Node, hooks: SanitizeHooks, iframeDep
   if (tag === 'input') copy.setAttribute('disabled', '')
   copyChildren(element, copy, hooks, iframeDepth)
   to.appendChild(copy)
+}
+
+/** Whether the sanitizer keeps an `input` whose `type` attribute is `type` (`null` for none): `HTML_POLICY.inputType` alone. */
+export function keepsInput(type: string | null): boolean {
+  return type === HTML_POLICY.inputType
 }
 
 /** The value attribute `name` keeps on `tag` (filtered for `class` and `style`), `undefined` if it goes. */

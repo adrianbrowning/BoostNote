@@ -115,14 +115,26 @@ const PHRASING_TAGS = [
   'var',
   'wbr',
 ]
+/** HTML's void elements, which have no end tag. A Set, as the key is a tag name from note text. */
+export const VOID_ELEMENTS: ReadonlySet<string> = new Set([
+  'area',
+  'base',
+  'br',
+  'col',
+  'embed',
+  'hr',
+  'img',
+  'input',
+  'link',
+  'meta',
+  'source',
+  'track',
+  'wbr',
+])
 /** Tags that an inline span may open: allow-listed phrasing tags. A Set, as the key is a tag name from note text. */
 const INLINE_TAGS = new Set(PHRASING_TAGS.filter((tag) => HTML_POLICY.allowedTags.includes(tag)))
-/** HTML's void elements among `INLINE_TAGS`, each a span on its own. */
-const VOID_TAGS = new Set(
-  ['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr'].filter((tag) =>
-    INLINE_TAGS.has(tag),
-  ),
-)
+/** HTML's void elements (`VOID_ELEMENTS`) among `INLINE_TAGS`, each a span on its own. */
+const VOID_TAGS = new Set([...VOID_ELEMENTS].filter((tag) => INLINE_TAGS.has(tag)))
 /** Inline nodes whose `<` markdown-it escapes as text, so they never hide HTML from a span. */
 const TEXT_SPANS: Record<string, true> = { InlineCode: true, Escape: true }
 
@@ -327,15 +339,57 @@ interface BlockReading {
   spans: Map<string, SpanRendering | undefined>
 }
 
-/** The definitions of each document as markdown-it reads them, with a key that is equal for equal definitions. */
-const definitionsByDoc = new WeakMap<Text, { definitions: NoteDefinitions; key: string }>()
+/**
+ * A note's definitions (`readDefinitions`) with a key that is equal for equal definitions, and a version of the link
+ * reference definitions, whatever the footnotes (an HTML block widget renders with the references alone): two
+ * documents share a version only when their references are equal, and comparing versions takes constant time.
+ */
+export interface KeyedDefinitions {
+  definitions: NoteDefinitions
+  key: string
+  referencesVersion: number
+}
 
-/** The link reference and footnote definitions of the document (`readDefinitions`), read once per document. */
-function noteDefinitions(state: EditorState): { definitions: NoteDefinitions; key: string } {
+/**
+ * The definitions an HTML block widget gets when its source holds no `[`: markdown-it reads a reference link or image
+ * only from a `[`, so the note's definitions cannot change what it renders. Shared, with a version `noteDefinitions`
+ * never hands out, so such a widget stays equal (`HtmlBlockWidget.eq`) across every edit of the definitions and no
+ * whole-note read runs for it.
+ */
+export const NO_DEFINITIONS: KeyedDefinitions = {
+  definitions: { references: {}, footnotes: {} },
+  key: '',
+  referencesVersion: 0,
+}
+
+/** The definitions of each document as markdown-it reads them. */
+const definitionsByDoc = new WeakMap<Text, KeyedDefinitions>()
+
+/** The definitions `noteDefinitions` read last, with the references key its version stands for. */
+let lastDefinitions: { note: KeyedDefinitions; referencesKey: string } | undefined
+
+/** The last references version handed out. */
+let referencesVersions = 0
+
+/**
+ * The link reference and footnote definitions of the document (`readDefinitions`), read once per document and shared
+ * by the inline HTML spans and the HTML block widgets. A document whose references equal those of the document read
+ * last keeps its version and a key equal to the last one is that same string; any other gets a new version. So
+ * `HtmlBlockWidget.eq`, run once per widget on each change, compares references in constant time, also when a change
+ * edits a definition.
+ */
+export function noteDefinitions(state: EditorState): KeyedDefinitions {
   let note = definitionsByDoc.get(state.doc)
   if (!note) {
     const definitions = readDefinitions(state.doc.toString())
-    note = { definitions, key: JSON.stringify([definitions.references, Object.keys(definitions.footnotes)]) }
+    const referencesKey = JSON.stringify(definitions.references)
+    const sameReferences = referencesKey === lastDefinitions?.referencesKey
+    const referencesVersion =
+      sameReferences && lastDefinitions ? lastDefinitions.note.referencesVersion : ++referencesVersions
+    let key = `[${referencesKey},${JSON.stringify(Object.keys(definitions.footnotes))}]`
+    if (key === lastDefinitions?.note.key) key = lastDefinitions.note.key
+    note = { definitions, key, referencesVersion }
+    lastDefinitions = { note, referencesKey }
     definitionsByDoc.set(state.doc, note)
   }
   return note

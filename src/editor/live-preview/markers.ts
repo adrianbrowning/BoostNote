@@ -3,7 +3,7 @@ import type { EditorState, Range } from '@codemirror/state'
 import { Decoration, type DecorationSet, type EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view'
 import type { SyntaxNode } from '@lezer/common'
 
-import { type DetailsConstruct, revealedConstructs } from './blocks.ts'
+import { type HtmlConstruct, revealedConstructs } from './html-blocks.ts'
 import { revealedInlineSpans } from './inline-html.ts'
 import { type DocRange, rangeHolding } from './ranges.ts'
 import { editorFocused, selectionTouches } from './selection.ts'
@@ -26,7 +26,7 @@ const INLINE_MARKS: Record<string, string> = {
 /**
  * Inline live preview for `[from, to)`: styles headings, quotes, lists, code blocks and links, and hides
  * markdown markers (`#`, `*`, `_`, `` ` ``, `~~`, link brackets/URLs, `>`) unless the selection touches
- * the construct (or, for line-level markers, its line). Inside a details construct the selection touches,
+ * the construct (or, for line-level markers, its line). Inside an HTML construct the selection touches,
  * nothing is hidden or styled, so its exact source shows; `revealed` holds those constructs. No node inside a
  * revealed inline HTML span (`revealedSpans`, in document order) gets a decoration, so no marker in it is hidden,
  * though a link or heading around one still styles it.
@@ -35,7 +35,7 @@ export function buildMarkerDecorations(
   state: EditorState,
   from = 0,
   to = state.doc.length,
-  revealed: readonly DetailsConstruct[] = revealedConstructs(state),
+  revealed: readonly HtmlConstruct[] = revealedConstructs(state),
   revealedSpans: readonly DocRange[] = revealedInlineSpans(state),
 ): Range<Decoration>[] {
   const decorations: Range<Decoration>[] = []
