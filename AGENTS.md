@@ -19,3 +19,4 @@
   `pnpm test:case-sensitive [paths]` (macOS, temporary case-sensitive APFS image as TMPDIR) runs the twins and the
   NFD-twin case that needs case-sensitive, normalization-insensitive APFS. See `scripts/test-linux.sh` and
   `scripts/test-case-sensitive.sh`.
+- New linear-time (growth) tests must use `growthRatio` from `tests/editor/helpers.ts` (best of 7 runs; 3 runs failed on ubuntu CI) and set an explicit timeout under 30 s.
