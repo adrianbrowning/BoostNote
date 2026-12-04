@@ -54,12 +54,12 @@ export function runCommand(state: EditorState, command: StateCommand): EditorSta
 /**
  * How many times longer `timed` takes on `setup(4 * n)` than on `setup(n)`: linear work gives about 4,
  * quadratic about 16. `setup` runs outside the timing and afresh for every run, so nothing cached by an
- * earlier run is timed; each size takes the best of three runs, after one warm-up run.
+ * earlier run is timed; each size takes the best of seven runs, after one warm-up run, so runner noise does not push linear work over the bound.
  */
 export function growthRatio<T>(setup: (n: number) => T, timed: (input: T) => void, n: number): number {
   const best = (size: number) => {
     let min = Number.POSITIVE_INFINITY
-    for (let run = 0; run < 3; run++) {
+    for (let run = 0; run < 7; run++) {
       const input = setup(size)
       const start = performance.now()
       timed(input)
