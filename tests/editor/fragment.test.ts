@@ -82,4 +82,15 @@ describe('renderMarkdownFragment', () => {
       ),
     )
   })
+
+  it('renders inline content without a paragraph around it with the inline option', () => {
+    expect(fragment('<kbd>Ctrl</kbd> and *x*', { inline: true })).toBe('<kbd>Ctrl</kbd> and <em>x</em>')
+    expect(fragment('<kbd>Ctrl</kbd> and *x*')).toBe('<p><kbd>Ctrl</kbd> and <em>x</em></p>\n')
+  })
+
+  it('renders an inline footnote as its reference alone with the inline option', () => {
+    expect(fragment('<span>^[note]</span>', { inline: true })).toBe(
+      '<span><sup class="footnote-ref"><a href="#fn1" id="fnref1">[1]</a></sup></span>',
+    )
+  })
 })

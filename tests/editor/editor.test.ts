@@ -12,32 +12,21 @@ const mermaidMock = vi.hoisted(() => ({
 }))
 vi.mock('mermaid/dist/mermaid.esm.min.mjs', () => ({ default: mermaidMock }))
 
-import { createLivePreviewEditor, type LivePreviewEditor } from '../../src/editor/index.ts'
+import type { LivePreviewEditor } from '../../src/editor/index.ts'
 import { continueMarkup } from '../../src/editor/language.ts'
 import { linkAt } from '../../src/editor/links.ts'
 import { setEditorFocused } from '../../src/editor/live-preview/selection.ts'
 import { renderMermaid } from '../../src/editor/render/mermaid.ts'
 import { slashCompletionSource } from '../../src/editor/slash.ts'
-import { docWithSelection, markdownState, runCommand } from './helpers.ts'
+import { docWithSelection, markdownState, mountEditor, runCommand } from './helpers.ts'
 
 let editor: LivePreviewEditor | undefined
 
-function mount(doc: string, overrides: Partial<Parameters<typeof createLivePreviewEditor>[0]> = {}) {
-  const parent = document.createElement('div')
-  document.body.append(parent)
-  const onChange = vi.fn()
-  editor = createLivePreviewEditor({
-    parent,
-    doc,
-    theme: 'light',
-    onChange,
-    resolveAssetUrl: (relPath) => `asset:${relPath}`,
-    saveAsset: async (file) => `./note.assets/${file.name}`,
-    assetPlace: () => 'note.md',
-    onOpenLink: vi.fn(),
-    ...overrides,
-  })
-  return { editor, parent, onChange }
+/** `mountEditor`, keeping the editor in `editor` so that it is destroyed after the test. */
+function mount(...args: Parameters<typeof mountEditor>) {
+  const mounted = mountEditor(...args)
+  editor = mounted.editor
+  return mounted
 }
 
 /** Dispatches a paste of `text` (and optional HTML); jsdom has no default paste, so the fallback inserts it. */
@@ -729,5 +718,101 @@ describe('nested list continuation', () => {
   it('moves an empty nested item out one level', () => {
     const next = runCommand(markdownState('- a\n  - ‸'), continueMarkup)
     expect(next && docWithSelection(next)).toBe('- a\n- ‸')
+  })
+})
+
+describe('inline HTML widget', () => {
+  it('renders a kbd span as a kbd element', () => {
+    const { parent } = mount('Press <kbd>Ctrl</kbd> now')
+    expect(parent.querySelector('.cm-lp-inline-html kbd')?.textContent).toBe('Ctrl')
+  })
+
+  it('renders a relative img src through resolveAssetUrl', () => {
+    const { parent } = mount('See <img src="images/a.png" alt="a"> here')
+    expect(parent.querySelector('.cm-lp-inline-html img')?.getAttribute('src')).toBe('asset:images/a.png')
+  })
+
+  it('prefixes ids inside the widget with user-content-', () => {
+    const { parent } = mount('See <a id="boostnote">x</a> here')
+    expect(parent.querySelector('.cm-lp-inline-html a')?.id).toBe('user-content-boostnote')
+  })
+
+  it('renders no <br> for a line break that ends its source line, so the next line follows with no blank line', () => {
+    const { parent } = mount('line one<br>\nline two\n\nx <b>a<br></b>\nnext\n\nmid<br>line\n\n*a<br>*\nb')
+    const breaks = [...parent.querySelectorAll('.cm-lp-inline-html')].map((widget) => ({
+      text: widget.textContent,
+      breaks: widget.querySelectorAll('br').length,
+    }))
+    expect(breaks).toEqual([
+      { text: '', breaks: 0 },
+      { text: 'a', breaks: 0 },
+      { text: '', breaks: 1 },
+      { text: '', breaks: 0 },
+    ])
+  })
+
+  it('renders the span again when an edit elsewhere turns its linkify off', () => {
+    const { editor, parent } = mount('See [<b>https://x.dev/a</b>]')
+    const links = () => [...parent.querySelectorAll('.cm-lp-inline-html a[href]')].map((a) => a.getAttribute('href'))
+    expect(links()).toEqual(['https://x.dev/a'])
+    const end = editor.view.state.doc.length
+    editor.view.dispatch({ changes: { from: end, insert: '\n\n[<b>https://x.dev/a</b>]: https://q' } })
+    expect(links()).toEqual([])
+    expect(parent.querySelector('.cm-lp-inline-html b')?.textContent).toBe('https://x.dev/a')
+  })
+
+  /** The bold text and link targets of the first inline HTML widget of `doc` in a mounted editor. */
+  const linksIn = (doc: string) => {
+    const { parent } = mount(doc)
+    const wrap = parent.querySelector('.cm-lp-inline-html')
+    const links = [...(wrap?.querySelectorAll('a[href]') ?? [])].map((a) => a.getAttribute('href'))
+    const result = { bold: wrap?.querySelector('b')?.textContent, links }
+    editor?.destroy()
+    editor = undefined
+    parent.remove()
+    return result
+  }
+  const plain = { bold: 'https://x.dev/a', links: [] }
+
+  it('renders a span in link text without linkify, as the export does', () => {
+    expect(linksIn('See [<b>https://github.com/x</b>](https://github.com/org/repo)')).toEqual({
+      bold: 'https://github.com/x',
+      links: [],
+    })
+    expect(linksIn('See *[<b>https://x.dev/a</b>](q)*')).toEqual(plain)
+    expect(linksIn('See [*<b>https://x.dev/a</b>*](q)')).toEqual(plain)
+    expect(linksIn('See [![i](i.png) <b>https://x.dev/a</b>](q)')).toEqual(plain)
+    expect(linksIn('See [<b>https://x.dev/a</b>][r]\n\n[r]: https://q')).toEqual(plain)
+    expect(linksIn('See [<b>https://x.dev/a</b>]\n\n[<B>https://x.dev/a</b>]: https://q')).toEqual(plain)
+    expect(linksIn('See [<b>https://x.dev/a</b>][]\n\n[<b>https://x.dev/a</b>]: https://q')).toEqual(plain)
+    expect(linksIn('See [<b>https://x.dev/a</b>][r]\n\n> [r]: https://q')).toEqual(plain)
+    expect(linksIn('See [<b>https://x.dev/a</b>][r]\n\n- [r]: https://q')).toEqual(plain)
+  })
+
+  it('renders a span without linkify in a link markdown-it reads where lezer reads none', () => {
+    // markdown-it falls back to the link text as a shortcut label when it refuses the destination.
+    expect(linksIn('[<b>https://x.dev/a</b>](javascript:x)\n\n[<b>https://x.dev/a</b>]: https://ok.dev')).toEqual(plain)
+    // `[beta]` is no link without a definition, so markdown-it reads the outer brackets as the link.
+    expect(linksIn('[<b>https://x.dev/a</b> [beta]](https://target.dev)')).toEqual(plain)
+  })
+
+  it('renders a span inside an HTML a element without linkify, as the export does', () => {
+    const bold = { bold: 'https://a.dev', links: [] }
+    expect(linksIn('<a href="x"><!--c--> <b>https://a.dev</b></a>')).toEqual(bold)
+    expect(linksIn('<a href="x"><b>https://a.dev</b> *</a>*')).toEqual(bold)
+  })
+
+  it('keeps linkify in brackets that are no link, as the export does', () => {
+    const { parent } = mount('See [<b>https://x.dev/a</b>] and [<i>https://x.dev/b</i>][nope]')
+    const links = [...parent.querySelectorAll('.cm-lp-inline-html a[href]')].map((a) => a.getAttribute('href'))
+    expect(links).toEqual(['https://x.dev/a', 'https://x.dev/b'])
+  })
+
+  it('keeps linkify in a link whose destination markdown-it refuses, as the export does', () => {
+    const { parent } = mount(
+      'See [<b>https://x.dev/a</b>](javascript:alert(1)) and [<i>https://x.dev/b</i>][r]\n\n[r]: FILE:///x',
+    )
+    const links = [...parent.querySelectorAll('.cm-lp-inline-html a[href]')].map((a) => a.getAttribute('href'))
+    expect(links).toEqual(['https://x.dev/a', 'https://x.dev/b'])
   })
 })

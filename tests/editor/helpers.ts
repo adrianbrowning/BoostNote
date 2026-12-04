@@ -1,8 +1,12 @@
 import { ensureSyntaxTree } from '@codemirror/language'
 import { EditorSelection, EditorState, type Extension, type Range, type StateCommand } from '@codemirror/state'
 import type { Decoration, DecorationSet } from '@codemirror/view'
+import { vi } from 'vitest'
 
+import { createLivePreviewEditor } from '../../src/editor/index.ts'
 import { markdownSupport } from '../../src/editor/language.ts'
+import { buildPreviewWidgets } from '../../src/editor/live-preview/blocks.ts'
+import { buildMarkerDecorations } from '../../src/editor/live-preview/markers.ts'
 
 /**
  * A markdown state. In `doc`, `‸` marks the cursor and `«…»` a selection (default: cursor at the end).
@@ -19,6 +23,44 @@ export function markdownState(docWithCursor: string, extensions: Extension = [])
   })
   ensureSyntaxTree(state, state.doc.length, 5000)
   return state
+}
+
+/** The source texts that `buildMarkerDecorations` hides in `doc` (see `markdownState`). */
+export function hidden(doc: string): string[] {
+  const state = markdownState(doc)
+  return hiddenTexts(state, buildMarkerDecorations(state))
+}
+
+/** The widgets `buildPreviewWidgets` builds for `doc` (see `markdownState`): each widget, block or not, and its source. */
+export function widgets(doc: string, extensions: Extension = []): { widget: unknown; block: boolean; text: string }[] {
+  const state = markdownState(doc, extensions)
+  return decorationList(buildPreviewWidgets(state)).map((range) => ({
+    widget: range.value.spec.widget as unknown,
+    block: range.value.spec.block === true,
+    text: state.sliceDoc(range.from, range.to),
+  }))
+}
+
+/**
+ * Mounts a live preview editor on `doc` in a new element of the page, with test host callbacks (`asset:` URLs, a
+ * `note.assets/` save) that `overrides` can replace. The caller destroys the editor.
+ */
+export function mountEditor(doc: string, overrides: Partial<Parameters<typeof createLivePreviewEditor>[0]> = {}) {
+  const parent = document.createElement('div')
+  document.body.append(parent)
+  const onChange = vi.fn()
+  const editor = createLivePreviewEditor({
+    parent,
+    doc,
+    theme: 'light',
+    onChange,
+    resolveAssetUrl: (relPath) => `asset:${relPath}`,
+    saveAsset: async (file) => `./note.assets/${file.name}`,
+    assetPlace: () => 'note.md',
+    onOpenLink: vi.fn(),
+    ...overrides,
+  })
+  return { editor, parent, onChange }
 }
 
 /** The document with `‸` at the main cursor, or `«…»` around a non-empty main selection. */

@@ -3,7 +3,7 @@ import { type EditorView, WidgetType } from '@codemirror/view'
 
 import type { EditorTheme } from '../config.ts'
 import { isModClick, modClickLink } from '../links.ts'
-import { renderMarkdownFragment } from '../render/fragment.ts'
+import { type FragmentOptions, renderMarkdownFragment } from '../render/fragment.ts'
 import { renderMath } from '../render/math.ts'
 import { cachedMermaid, type MermaidResult, mermaidNodes, renderMermaid } from '../render/mermaid.ts'
 import { setEditorFocused } from './selection.ts'
@@ -153,6 +153,27 @@ function isDisclosureSummary(summary: Element): boolean {
 }
 
 /**
+ * A `tag` element of class `className` and `cm-lp-rendered` holding `source`, rendered with `renderMarkdownFragment`
+ * and the `user-content-` id prefix, so a note id cannot become a `window` property of the app document
+ * (`window.boostnote`). The details and inline HTML widgets build their elements here; `TableWidget` sets its own
+ * escaped table HTML (`renderInlineMarkdown`).
+ */
+function renderNoteHtml(
+  view: EditorView,
+  tag: 'div' | 'span',
+  className: string,
+  source: string,
+  options: Omit<FragmentOptions, 'idPrefix'>,
+): HTMLElement {
+  const wrap = document.createElement(tag)
+  wrap.className = `${className} cm-lp-rendered`
+  wrap.append(renderMarkdownFragment(source, { ...options, idPrefix: 'user-content-' }))
+  // A loaded image changes the widget's height without a DOM mutation CodeMirror sees.
+  for (const img of wrap.querySelectorAll('img')) img.addEventListener('load', () => view.requestMeasure())
+  return wrap
+}
+
+/**
  * The `<summary>` that holds `target`, when that summary is a child of a `<details>`; null for a target
  * elsewhere, such as the disclosure body. A later `<summary>` of a details is body content.
  */
@@ -192,14 +213,7 @@ export class DetailsWidget extends WidgetType {
     return other.source === this.source && other.resolveAssetUrl === this.resolveAssetUrl
   }
   toDOM(view: EditorView): HTMLElement {
-    const wrap = document.createElement('div')
-    wrap.className = 'cm-lp-details cm-lp-rendered'
-    // A note id would otherwise become a `window` property of the app document (`window.boostnote`).
-    wrap.append(
-      renderMarkdownFragment(this.source, { resolveAssetUrl: this.resolveAssetUrl, idPrefix: 'user-content-' }),
-    )
-    // A loaded image changes the widget's height without a DOM mutation CodeMirror sees.
-    for (const img of wrap.querySelectorAll('img')) img.addEventListener('load', () => view.requestMeasure())
+    const wrap = renderNoteHtml(view, 'div', 'cm-lp-details', this.source, { resolveAssetUrl: this.resolveAssetUrl })
     const showSource = () => {
       view.dispatch({
         selection: { anchor: view.posAtDOM(wrap) },
@@ -249,6 +263,54 @@ export class DetailsWidget extends WidgetType {
     if (event.type === 'mousedown') return summaryAt(event.target) !== null && !modClickLink(event)
     if (event.type === 'click') return summaryAt(event.target) !== null
     return event.type !== 'drop'
+  }
+}
+
+/**
+ * An inline HTML span (an allow-listed phrasing tag pair or void tag in a top-level paragraph or heading) rendered
+ * with `renderMarkdownFragment` as inline content. It carries `cm-lp-rendered`, so a plain click on a link in it does
+ * not navigate; the editor sees its events, so a click places the cursor at the span, which shows its source.
+ */
+export class InlineHtmlWidget extends WidgetType {
+  /**
+   * `linkify`: whether the span renders with linkify on; off where markdown-it reads the span inside a link in the
+   * note (`inlineHtmlSpans`), where it turns no URL into a link of its own. `breaks`: how many line breaks the
+   * rendered span shows (its `<br>` tags and hard breaks, less a trailing one), which CodeMirror's height map needs
+   * for a line not drawn yet (`lineBreaks`). `trailingBreak`: whether the span's last line break is the last thing
+   * its source line shows; the widget leaves it out, as the source line break already ends the line.
+   */
+  constructor(
+    readonly source: string,
+    readonly resolveAssetUrl: (relPath: string) => string,
+    readonly linkify: boolean,
+    readonly breaks: number,
+    readonly trailingBreak: boolean,
+  ) {
+    super()
+  }
+  override get lineBreaks(): number {
+    return this.breaks
+  }
+  eq(other: InlineHtmlWidget): boolean {
+    return (
+      other.source === this.source &&
+      other.resolveAssetUrl === this.resolveAssetUrl &&
+      other.linkify === this.linkify &&
+      other.trailingBreak === this.trailingBreak
+    )
+  }
+  toDOM(view: EditorView): HTMLElement {
+    const wrap = renderNoteHtml(view, 'span', 'cm-lp-inline-html', this.source, {
+      resolveAssetUrl: this.resolveAssetUrl,
+      inline: true,
+      linkify: this.linkify,
+    })
+    const breaks = this.trailingBreak ? wrap.querySelectorAll('br') : undefined
+    breaks?.[breaks.length - 1]?.remove()
+    return wrap
+  }
+  ignoreEvent(): boolean {
+    return false
   }
 }
 

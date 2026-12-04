@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { EditorState, type Extension } from '@codemirror/state'
+import { EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { describe, expect, it } from 'vitest'
 
@@ -17,21 +17,7 @@ import {
   TableWidget,
   toggleTaskAt,
 } from '../../src/editor/live-preview/widgets.ts'
-import { decorationList, growthRatio, hiddenTexts, markdownState } from './helpers.ts'
-
-const hidden = (doc: string) => {
-  const state = markdownState(doc)
-  return hiddenTexts(state, buildMarkerDecorations(state))
-}
-
-const widgets = (doc: string, extensions: Extension = []) => {
-  const state = markdownState(doc, extensions)
-  return decorationList(buildPreviewWidgets(state)).map((range) => ({
-    widget: range.value.spec.widget as unknown,
-    block: range.value.spec.block === true,
-    text: state.sliceDoc(range.from, range.to),
-  }))
-}
+import { decorationList, growthRatio, hidden, hiddenTexts, markdownState, widgets } from './helpers.ts'
 
 describe('marker hiding', () => {
   it('hides heading markers unless the cursor is on the heading line', () => {
@@ -540,6 +526,16 @@ describe('details widgets', () => {
     expect(
       revealed.filter((item) => item.widget instanceof ImageWidget || item.widget instanceof DetailsWidget),
     ).toEqual([])
+  })
+
+  it('builds no inline HTML widget inside a details construct, shown or revealed', () => {
+    const doc = '<details>\n<summary>S</summary>\n\nPress <kbd>K</kbd>\n\n</details>'
+    const shown = widgets(`${doc}\n\nafter‸`)
+    expect(shown).toHaveLength(1)
+    expect(shown[0]).toMatchObject({ block: true, text: doc })
+    expect(shown[0]?.widget).toBeInstanceOf(DetailsWidget)
+    // The cursor reveals the construct's exact source, the kbd tags included.
+    expect(widgets(`${doc.replace('Press', 'Pre‸ss')}\n\nafter`)).toEqual([])
   })
 
   it('renders two separate constructs as two widgets and reveals only the one the cursor is in', () => {

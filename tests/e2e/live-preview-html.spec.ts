@@ -129,3 +129,19 @@ test.describe('a details body link', () => {
     await expect.poll(() => editor.locator('.cm-line').allTextContents()).toEqual(NOTE.split('\n'))
   })
 })
+
+test.describe('inline HTML', () => {
+  test.use({ files: { 'keys.md': '# Keys\n\nPress <kbd>Ctrl</kbd> to start.\n' } })
+
+  test('an inline kbd renders and a click on it shows its exact source', async ({ app }) => {
+    const { page } = app
+    await page.locator('[data-note="keys.md"]').click()
+    const editor = page.locator('[data-editor] .cm-content')
+    const key = editor.getByText('Ctrl', { exact: true })
+    await expect(key).toBeVisible()
+    expect(await key.evaluate((element) => element.localName)).toBe('kbd')
+    await key.click()
+    await expect(editor.getByText('Ctrl', { exact: true })).toHaveCount(0)
+    await expect(editor.getByText('Press <kbd>Ctrl</kbd> to start.', { exact: true })).toBeVisible()
+  })
+})

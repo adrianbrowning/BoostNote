@@ -181,6 +181,24 @@ returns `{ view, setDoc(doc, { preserveSelection }), setReadOnly, setTheme, focu
   the editor. Mod-click on a link (in the summary too) goes through `onOpenLink`; a plain click on a link does
   not navigate.
   `tests/e2e/live-preview-html.spec.ts` runs the sanitizer parity corpus in Chromium against sanitize-html.
+- **Inline HTML widget.** In a top-level paragraph or heading (ATX or setext), an allow-listed phrasing tag pair
+  (`<kbd>Ctrl</kbd>`, `<sub>2</sub>`, `<b>`, `<span>`, …) or void tag (`<br>`, `<img>`, `<input>`, `<wbr>`) in the
+  same inline parent (the block, or bold, italic, strikethrough or link text in it) becomes an `InlineHtmlWidget`
+  when markdown-it agrees with lezer's tree on it; only the outermost span renders. Block-level tags written in a
+  line, tags off the allow-list, unmatched tags, comments, HTML in a blockquote or list item, and pairs that hold
+  HTML the two parsers may read differently, a reference link or a footnote reference stay source, which is safe.
+  `inlineHtmlSpans` (`live-preview/inline-html.ts`) finds the spans; the JSDoc of `blockInlineSpans` and
+  `spanRendering` there is the one place that holds the exact rules. The widget renders the span's source with
+  `renderMarkdownFragment` (`inline: true`), relative images through `resolveAssetUrl`, `idPrefix: 'user-content-'`
+  and linkify off where markdown-it reads the span inside a link, in a `cm-lp-rendered` span (`renderNoteHtml`,
+  shared with the details widget), so a plain click on a link in it does not navigate. A last line break that nothing
+  visible follows on the span's source line is left out, as the source line break already ends the line. While the
+  selection touches the span its exact source shows, with no marker hidden and no inner widget built in it; a cursor
+  elsewhere in its paragraph keeps it rendered, and an unfocused editor renders it under the cursor too. The spans are
+  kept per syntax tree and the revealed ones per state (`live-preview/memo.ts`), and each pass takes a block's spans
+  from the pass before when the block's source and the note's link reference and footnote definitions are unchanged,
+  so a keystroke outside a definition walks and reads only the edited block again, and a selection-only change scans
+  no block.
 - **Syntax.** GFM via `@lezer/markdown` plus a small math extension (`syntax/math.ts`); `$5 and $6`
   stays text. Fenced code highlights with `@codemirror/language-data`, loaded on first use.
 - **Mermaid** is imported on first diagram (`render/mermaid.ts`), `securityLevel: 'strict'`, theme

@@ -57,8 +57,11 @@ The editor shows your Markdown as formatted text (live preview). You do not need
 - When the editor does not have the focus, the full note shows as formatted text.
 - Images, checkboxes, tables, math and diagrams show in the note.
 - A collapsible section written in HTML (`<details>` with a `<summary>`, up to its `</details>`) shows as a section you can open and close. Click its summary to open or close it; this does not change the note. Click anywhere else in the section to show its Markdown and edit it. With the keyboard, press <Shortcut keys="Escape" /> and then <Shortcut keys="Tab" /> to move the focus from the text to a section's summary, and press <Shortcut keys="Enter" /> or <Shortcut keys="Space" /> to open or close it.
+- Inline HTML in a paragraph or heading, also inside bold, italic or link text, such as keyboard keys (`<kbd>Ctrl</kbd>`), `<sub>2</sub>`, `<sup>2</sup>`, `<br>` or `<img src="images/a.png">`, shows as formatted text. Move the cursor into it, or click it, to show its source. A tag the app does not allow, such as `<script>`, an opening tag such as `<kbd>` with no matching closing tag, a block-level tag written inside a line, such as `<div>` or `<table>`, HTML comments and HTML in a quote or list item show as source, and so does HTML around them, such as a `<span>` that holds a comment.
 
 <Shot name="write-notes-live-preview" alt="The Markdown tour note: the cursor is in the bold word markers, so its two asterisks show, and the other text is formatted." />
+
+<Shot name="write-notes-html" alt="The HTML part of the Markdown tour: keyboard keys, a subscript, a superscript and highlighted text in a line, and an open Packing list section with a paragraph, a list, a table, a quote and a code block." />
 
 <Aside type="tip">
 To edit the source of a table, a formula or a diagram, click it. The editor shows its Markdown.

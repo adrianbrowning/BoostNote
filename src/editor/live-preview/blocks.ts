@@ -1,11 +1,14 @@
 import { syntaxTree } from '@codemirror/language'
-import { type EditorState, type Range, StateField, type Text } from '@codemirror/state'
+import { type EditorState, type Range, StateField } from '@codemirror/state'
 import { Decoration, type DecorationSet, EditorView, type WidgetType } from '@codemirror/view'
-import type { SyntaxNode, SyntaxNodeRef, Tree } from '@lezer/common'
+import type { SyntaxNode, SyntaxNodeRef } from '@lezer/common'
 
 import { isRelativeLink } from '../../shared/vault-ids.ts'
 import { editorHost, editorTheme } from '../config.ts'
 import { isInlineImage, linkDestination, renderInlineMarkdown } from '../render/inline.ts'
+import { inlineHtmlSpans, revealedInlineSpans } from './inline-html.ts'
+import { perState, perTree } from './memo.ts'
+import { rangeHolding } from './ranges.ts'
 import { editorFocused, selectionTouches } from './selection.ts'
 import {
   CheckboxWidget,
@@ -13,6 +16,7 @@ import {
   DetailsWidget,
   HorizontalRuleWidget,
   ImageWidget,
+  InlineHtmlWidget,
   MathWidget,
   MermaidWidget,
   TableWidget,
@@ -82,8 +86,9 @@ const DETAILS_SCOPES: Record<string, 'element' | 'table'> = {
 }
 
 /**
- * Widgets that replace source: images, task checkboxes, horizontal rules, tables, math, mermaid and top-level
- * `<details>` constructs. Each one shows its source again while the selection touches it. Block widgets span
+ * Widgets that replace source: images, task checkboxes, horizontal rules, tables, math, mermaid, top-level
+ * `<details>` constructs and inline HTML spans (`inlineHtmlSpans`). Each one shows its source again while the
+ * selection touches it. Block widgets span
  * whole lines, so they must come from a state field rather than a view plugin.
  */
 export const previewWidgets = StateField.define<DecorationSet>({
@@ -122,20 +127,30 @@ export function buildPreviewWidgets(state: EditorState): DecorationSet {
     return true
   }
   const constructs = detailsConstructs(state)
-  /** Index of the first construct that does not end before the current node. */
-  let next = 0
+  const constructAt = rangeHolding(constructs)
+  const revealedConstructAt = rangeHolding(revealedConstructs(state))
   /** End of the last details construct entered: nodes before it are under its widget or its revealed source. */
   let widgetEnd = -1
+  const spans = inlineHtmlSpans(state)
+  const revealedSpanAt = rangeHolding(revealedInlineSpans(state))
+  const spanConstruct = rangeHolding(constructs)
+  for (const span of spans) {
+    if (revealedSpanAt(span) || spanConstruct(span)) continue
+    const source = doc.sliceString(span.from, span.to)
+    const widget = new InlineHtmlWidget(source, host.resolveAssetUrl, span.linkify, span.lineBreaks, span.trailingBreak)
+    decorations.push(Decoration.replace({ widget }).range(span.from, span.to))
+  }
+  /** Nodes inside a span are under its widget or, while the selection touches it, its exact source. */
+  const spanAt = rangeHolding(spans)
 
   syntaxTree(state).iterate({
     enter(ref) {
       const node = ref.node
       if (node.from < widgetEnd) return false
-      while ((constructs[next]?.to ?? Infinity) < node.from) next++
-      const construct = constructs[next]
-      if (construct && node.name !== 'Document' && node.from >= construct.from) {
+      const construct = node.name === 'Document' ? undefined : constructAt(node)
+      if (construct) {
         widgetEnd = construct.to
-        if (!selectionTouches(state, construct.from, construct.to)) {
+        if (!revealedConstructAt(construct)) {
           const source = doc.sliceString(construct.from, construct.to)
           decorations.push(
             Decoration.replace({ widget: new DetailsWidget(source, host.resolveAssetUrl), block: true }).range(
@@ -146,6 +161,7 @@ export function buildPreviewWidgets(state: EditorState): DecorationSet {
         }
         return false
       }
+      if (spanAt(node)) return false
       switch (node.name) {
         case 'HTMLBlock':
           return false
@@ -225,13 +241,13 @@ export interface DetailsConstruct {
   to: number
 }
 
-/** The last `detailsConstructs` result per syntax tree, with the document it was computed for. */
-const constructsByTree = new WeakMap<Tree, { doc: Text; constructs: DetailsConstruct[] }>()
-
-/** The details constructs that the selection touches, whose exact source shows. */
-export function revealedConstructs(state: EditorState): DetailsConstruct[] {
-  return detailsConstructs(state).filter((construct) => selectionTouches(state, construct.from, construct.to))
-}
+/**
+ * The details constructs that the selection touches, whose exact source shows. Kept per state (`perState`), so the
+ * state field and the marker plugin share one result.
+ */
+export const revealedConstructs: (state: EditorState) => readonly DetailsConstruct[] = perState((state) =>
+  detailsConstructs(state).filter((construct) => selectionTouches(state, construct.from, construct.to)),
+)
 
 /**
  * The top-level details constructs in document order. Every pass is linear in the note length: one iterative
@@ -264,17 +280,10 @@ export function revealedConstructs(state: EditorState): DetailsConstruct[] {
  *   at the last block that ended with all its sections closed. An unclosed construct and one nested in another
  *   are left out.
  *
- * The result depends only on the document and its syntax tree, so it is kept per tree: a selection-only
+ * The result depends only on the document and its syntax tree, so it is kept per tree (`perTree`): a selection-only
  * transaction, or a second caller for the same state, gets it without a new scan.
  */
-export function detailsConstructs(state: EditorState): DetailsConstruct[] {
-  const tree = syntaxTree(state)
-  const cached = constructsByTree.get(tree)
-  if (cached?.doc === state.doc) return cached.constructs
-  const constructs = scanConstructs(state)
-  constructsByTree.set(tree, { doc: state.doc, constructs })
-  return constructs
-}
+export const detailsConstructs: (state: EditorState) => readonly DetailsConstruct[] = perTree(scanConstructs)
 
 function scanConstructs(state: EditorState): DetailsConstruct[] {
   const { html, blocks, scopes } = standInHtml(state)

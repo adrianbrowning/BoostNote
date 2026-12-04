@@ -57,3 +57,27 @@ export function greet(name: string): string {
 > A quote stays a quote, and a line of three dashes is a divider.
 
 ---
+
+## HTML
+
+Press <kbd>Ctrl</kbd> + <kbd>S</kbd> to save. Water is H<sub>2</sub>O, energy is E = mc<sup>2</sup>, and <mark>this text is highlighted</mark>.
+
+<details open>
+<summary>Packing list</summary>
+
+Everything for a weekend away.
+
+- Tent
+- Sleeping bag
+
+| Item | Count |
+| --- | --- |
+| Socks | 3 |
+
+> Check the weather first.
+
+```sh
+echo "ready"
+```
+
+</details>
