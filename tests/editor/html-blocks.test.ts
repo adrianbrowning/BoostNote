@@ -90,12 +90,10 @@ describe('HTML block widgets', () => {
     },
   )
 
-  it('ends a void element construct at the block holding its start tag’s >', () => {
+  it('keeps a void element construct whose start tag a link’s quote ends in a later block as source', () => {
     // With its definition, `[l]` renders as a link whose `href="` ends the title value, so the hr tag ends there.
     const hr = '<hr title="x\n\n[l]'
-    const found = widgets(`${hr}\n\n[l]: u\n\nafter‸`)
-    expect(found.map((item) => item.text)).toEqual([hr])
-    expect(found[0]?.widget).toBeInstanceOf(HtmlBlockWidget)
+    expect(widgets(`${hr}\n\n[l]: u\n\nafter‸`).filter((item) => item.widget instanceof HtmlBlockWidget)).toEqual([])
   })
 
   it('counts nested tags of the opening element and ends at its matching closing tag', () => {
@@ -155,6 +153,18 @@ describe('HTML block widgets', () => {
   })
 
   it.each([
+    '<div>\n<b title="x\n\nsecret\n\n[l](u)\n\n</b></div>',
+    '<p>\n<b title="x\n\n## Head\n\n</b></p>',
+    '<div>\n<b title="x\n\n```\ncode\n```\n\n</b></div>',
+    '<div>\n<b title="x\n\n- [ ] task\n\n</b></div>',
+    '<div>\n<b title="x\n\n[link](u)\n\n</b></div>',
+    '<details>\n<b title="x\n\nsecret\n\n[l](u)\n\n</b></details>',
+    '<details>\n<b title="x\n\n## Head\n\n</b></details>',
+  ])('keeps a construct whose open attribute value swallows markdown-it’s own markup as source: %j', (block) => {
+    expect(widgets(`${block}\n\nafter‸`).filter((item) => item.widget instanceof HtmlBlockWidget)).toEqual([])
+  })
+
+  it.each([
     '<div>\n<input type="text">\n</div>',
     '<input type="text">',
     '<input type="Checkbox">',
@@ -207,9 +217,11 @@ describe('HTML block widgets', () => {
   })
 
   it('checks the rendered HTML with the note’s link reference definitions, as the widget renders it', () => {
-    // With its definition, `[l]` renders as a link whose `href="` ends the title value, so the `</b></div>` are tags.
+    // With its definition, `[l]` renders as a link whose `href="` ends the title value over markdown-it's tags.
     const doc = '<div>\n<b title="x\n\n[l]\n\n</b></div>'
-    expect(texts(`${doc}\n\n[l]: u\n\nafter‸`)).toEqual([doc])
+    expect(texts(`${doc}\n\n[l]: u\n\nafter‸`)).toEqual([])
+    // Without it, `[l]` is text and the value stays open to the end: the construct is source too.
+    expect(texts(`${doc}\n\nafter‸`)).toEqual([])
   })
 
   it.each([
@@ -361,8 +373,9 @@ describe('HTML block widgets', () => {
   })
 
   it('counts only the note’s own p tags, not the paragraphs markdown-it writes around blocks', () => {
-    // markdown-it writes `<h2>` around the heading, not `<p>`: the `</p>` that closes the construct is the last line.
-    const doc = '<p>\n<b title="x\n\n## Head\n\n</b></p>'
+    // The open value would swallow the heading, so that fixture stays source; a well-formed one shows `</p>` is the note's own.
+    expect(texts('<p>\n<b title="x\n\n## Head\n\n</b></p>\n\nafter‸')).toEqual([])
+    const doc = '<p>\n<b>x</b>\n\n## Head\n\n</p>'
     expect(texts(`${doc}\n\nafter‸`)).toEqual([doc])
     const paragraph = '<p>\n\nHello\n\n</p>'
     expect(texts(`${paragraph}\n\nafter‸`)).toEqual([paragraph])
@@ -587,8 +600,8 @@ describe('HTML block widgets', () => {
   it('renders no construct again for its check after an edit outside every construct', () => {
     // Sources no other test checks, so none comes from an earlier pass.
     // Each holds a tag across blocks, which only the rendered check reads, so each is rendered for its check.
-    const div = '<div>\n<b title="x\n\n## Cached div\n\n</b></div>'
-    const p = '<p>\n<b title="x\n\n## Cached p\n\n</b></p>'
+    const div = '<div>\n<b title="x\n\ncached div\n\n</div>">y</b>\n\n</div>'
+    const p = '<p>\n<b title="x\n\ncached p\n\n</p>">y</b>\n\n</p>'
     const state = parsed(`${div}\n\n${p}\n\n${hiding('cached')}\n\nafter`)
     expect(widgetTexts(state).filter((text) => text.startsWith('<'))).toEqual([div, p])
     expect(freshConstructChecks()).toBe(3)
@@ -718,7 +731,7 @@ describe('HTML block widgets', () => {
 
   it('reuses the check of a construct with no [ when an edit changes the note’s link references', () => {
     // A source no other test checks, so none comes from an earlier pass.
-    const construct = '<div>\n<b title="x\n\n## No references here\n\n</b></div>'
+    const construct = '<div>\n<b title="x\n\nno references here\n\n</div>">y</b>\n\n</div>'
     const doc = `${construct}\n\n[l]: https://example.com\n\nafter`
     const state = parsed(doc)
     expect(widgetTexts(state).filter((text) => text.startsWith('<'))).toEqual([construct])
@@ -731,18 +744,19 @@ describe('HTML block widgets', () => {
 
   it('checks a construct again when an edit elsewhere changes the note’s link references', () => {
     // A source no other test checks, so none comes from an earlier pass.
-    const construct = '<div>\n<b title="x\n\n[l]\n\nref\n\n</b></div>'
+    // The note's definition of `[l]` changes how the construct renders, so its check is made again; it renders either way.
+    const construct = '<div>\n<b title="x\n\ncross\n\n</div>">y</b>\n\n[l] ref\n\n</div>'
     const state = parsed(`${construct}\n\n[l]: u\n\nafter`)
     expect(widgetTexts(state).filter((text) => text.startsWith('<'))).toEqual([construct])
     const from = construct.length + 2
     const edited = state.update({ changes: { from, to: from + '[l]: u\n\n'.length } }).state
-    expect(widgetTexts(edited).filter((text) => text.startsWith('<'))).toEqual([])
+    expect(widgetTexts(edited).filter((text) => text.startsWith('<'))).toEqual([construct])
     expect(freshConstructChecks()).toBe(1)
   })
 
   it('reuses the check of a construct with a [ when an edit changes a link reference it does not use', () => {
     // A source no other test checks, so none comes from an earlier pass.
-    const construct = '<div>\n<b title="x\n\nsubset [label][r]\n\n</b></div>'
+    const construct = '<div>\n<b title="x\n\ncross\n\n</div>">y</b>\n\nsubset [label][r]\n\n</div>'
     const doc = `${construct}\n\n[r]: https://example.com\n[other]: https://other.dev\n\nafter`
     const state = parsed(doc)
     expect(widgetTexts(state).filter((text) => text.startsWith('<'))).toEqual([construct])

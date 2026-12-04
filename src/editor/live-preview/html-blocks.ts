@@ -191,7 +191,7 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  *   stays source when that HTML, read as the browser reads it, holds markup that the browser drops with its text, a
  *   tag off the allow-list, an `input` the sanitizer drops (one whose `type` is not `checkbox`), or a note tag left
  *   unmatched by the rules of the inner tags above (`dropsText`). A matched construct whose HTML holds none of these
- *   renders, such as `<p>\n<b title="x` … `## Head` … `</b></p>`. The constructs inside one kept source this way stay
+ *   renders, such as `<p>\n<b>x</b>` … `## Head` … `</p>`; one whose open attribute value runs over markdown-it's own tags stays source. The constructs inside one kept source this way stay
  *   source with it. A construct with none of these is not rendered for its check (a `<` before a space, as in `1 < 2`, is
  *   no markup in either parser), so typing inside it renders nothing with markdown-it until its widget shows.
  *
@@ -285,8 +285,10 @@ export function freshConstructChecks(): number {
  * bogus comment, `</>`, a tag the text ends inside); a tag off the allow-list, whose element the sanitizer drops; an
  * `input` the sanitizer drops (`dropsInput`); or a note tag left unmatched. The note tags are those whose `<` is in
  * the note's HTML (`noteHtml`), matched by the rules of `matchedTagRanges`; a note tag that an attribute value left
- * open hides, up to a quote markdown-it writes, is no tag. markdown-it's own tags are all on the allow-list and are
- * not matched, and it escapes every other `<` of the note, so what this finds comes from the note's HTML.
+ * open, up to a quote markdown-it writes, is no tag. A note tag that runs past its own range of the note's HTML over a
+ * quote of markdown-it's own tags (an open attribute value carried it over them) keeps the construct source.
+ * markdown-it's own tags are all on the allow-list and are not matched, and it escapes every other `<` of the note,
+ * so what this finds comes from the note's HTML.
  */
 function dropsText({ html, noteHtml }: FragmentHtml): boolean {
   let drops = false
@@ -300,7 +302,15 @@ function dropsText({ html, noteHtml }: FragmentHtml): boolean {
     (start, end, name, closing) => {
       if (!OPENER_TAGS.has(name) || (name === 'input' && !closing && dropsInput(html, start, end))) drops = true
       while ((noteHtml[range + 1] ?? Number.POSITIVE_INFINITY) <= start) range += 2
-      if ((noteHtml[range] ?? Number.POSITIVE_INFINITY) <= start) noteTags.push({ start, name, closing })
+      if ((noteHtml[range] ?? Number.POSITIVE_INFINITY) <= start) {
+        noteTags.push({ start, name, closing })
+        // A tag of the note's HTML ends in its own range; one that runs on over a quote of markdown-it's own tags (the
+        // text between two ranges) was carried there by an open attribute value.
+        for (let gap = range + 1; gap < noteHtml.length && (noteHtml[gap] as number) < end; gap += 2) {
+          const gapEnd = Math.min(end, noteHtml[gap + 1] ?? end)
+          if (/["']/.test(html.slice(noteHtml[gap] as number, gapEnd))) drops = true
+        }
+      }
     },
     () => {
       drops = true
