@@ -160,6 +160,9 @@ describe('HTML block widgets', () => {
     '<div>\n<b title="x\n\n[link](u)\n\n</b></div>',
     '<details>\n<b title="x\n\nsecret\n\n[l](u)\n\n</b></details>',
     '<details>\n<b title="x\n\n## Head\n\n</b></details>',
+    '<details>\n<b title="x\n\n```\ncode\n```\n\n</b></details>',
+    '<details>\n<b title="x\n\n- [ ] task\n\n</b></details>',
+    '<details>\n<b title="x\n\n[link](u)\n\n</b></details>',
   ])('keeps a construct whose open attribute value swallows markdown-it’s own markup as source: %j', (block) => {
     expect(widgets(`${block}\n\nafter‸`).filter((item) => item.widget instanceof HtmlBlockWidget)).toEqual([])
   })
@@ -599,9 +602,9 @@ describe('HTML block widgets', () => {
 
   it('renders no construct again for its check after an edit outside every construct', () => {
     // Sources no other test checks, so none comes from an earlier pass.
-    // Each holds a tag across blocks, which only the rendered check reads, so each is rendered for its check.
-    const div = '<div>\n<b title="x\n\ncached div\n\n</div>">y</b>\n\n</div>'
-    const p = '<p>\n<b title="x\n\ncached p\n\n</p>">y</b>\n\n</p>'
+    // Each holds a `<` that only the rendered check reads, so each is rendered for its check.
+    const div = '<div>\n\nx <http://a b> <i>cached div</i>\n\n</div>'
+    const p = '<p>\n\nx <http://a b> <i>cached p</i>\n\n</p>'
     const state = parsed(`${div}\n\n${p}\n\n${hiding('cached')}\n\nafter`)
     expect(widgetTexts(state).filter((text) => text.startsWith('<'))).toEqual([div, p])
     expect(freshConstructChecks()).toBe(3)
@@ -731,7 +734,7 @@ describe('HTML block widgets', () => {
 
   it('reuses the check of a construct with no [ when an edit changes the note’s link references', () => {
     // A source no other test checks, so none comes from an earlier pass.
-    const construct = '<div>\n<b title="x\n\nno references here\n\n</div>">y</b>\n\n</div>'
+    const construct = '<div>\n\nx <http://a b> <i>no references here</i>\n\n</div>'
     const doc = `${construct}\n\n[l]: https://example.com\n\nafter`
     const state = parsed(doc)
     expect(widgetTexts(state).filter((text) => text.startsWith('<'))).toEqual([construct])
@@ -745,7 +748,7 @@ describe('HTML block widgets', () => {
   it('checks a construct again when an edit elsewhere changes the note’s link references', () => {
     // A source no other test checks, so none comes from an earlier pass.
     // The note's definition of `[l]` changes how the construct renders, so its check is made again; it renders either way.
-    const construct = '<div>\n<b title="x\n\ncross\n\n</div>">y</b>\n\n[l] ref\n\n</div>'
+    const construct = '<div>\n\nx <http://a b> <i>cross</i> [l] ref\n\n</div>'
     const state = parsed(`${construct}\n\n[l]: u\n\nafter`)
     expect(widgetTexts(state).filter((text) => text.startsWith('<'))).toEqual([construct])
     const from = construct.length + 2
@@ -756,7 +759,7 @@ describe('HTML block widgets', () => {
 
   it('reuses the check of a construct with a [ when an edit changes a link reference it does not use', () => {
     // A source no other test checks, so none comes from an earlier pass.
-    const construct = '<div>\n<b title="x\n\ncross\n\n</div>">y</b>\n\nsubset [label][r]\n\n</div>'
+    const construct = '<div>\n\nx <http://a b> <i>cross</i> subset [label][r]\n\n</div>'
     const doc = `${construct}\n\n[r]: https://example.com\n[other]: https://other.dev\n\nafter`
     const state = parsed(doc)
     expect(widgetTexts(state).filter((text) => text.startsWith('<'))).toEqual([construct])

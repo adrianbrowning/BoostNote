@@ -285,8 +285,8 @@ export function freshConstructChecks(): number {
  * bogus comment, `</>`, a tag the text ends inside); a tag off the allow-list, whose element the sanitizer drops; an
  * `input` the sanitizer drops (`dropsInput`); or a note tag left unmatched. The note tags are those whose `<` is in
  * the note's HTML (`noteHtml`), matched by the rules of `matchedTagRanges`; a note tag that an attribute value left
- * open, up to a quote markdown-it writes, is no tag. A note tag that runs past its own range of the note's HTML over a
- * quote of markdown-it's own tags (an open attribute value carried it over them) keeps the construct source.
+ * open, up to a quote markdown-it writes, is no tag. A note tag that runs past its own range of the note's HTML
+ * (an open attribute value or a missing `>` carried it over markdown-it's own tags and text) keeps the construct source.
  * markdown-it's own tags are all on the allow-list and are not matched, and it escapes every other `<` of the note,
  * so what this finds comes from the note's HTML.
  */
@@ -304,12 +304,9 @@ function dropsText({ html, noteHtml }: FragmentHtml): boolean {
       while ((noteHtml[range + 1] ?? Number.POSITIVE_INFINITY) <= start) range += 2
       if ((noteHtml[range] ?? Number.POSITIVE_INFINITY) <= start) {
         noteTags.push({ start, name, closing })
-        // A tag of the note's HTML ends in its own range; one that runs on over a quote of markdown-it's own tags (the
-        // text between two ranges) was carried there by an open attribute value.
-        for (let gap = range + 1; gap < noteHtml.length && (noteHtml[gap] as number) < end; gap += 2) {
-          const gapEnd = Math.min(end, noteHtml[gap + 1] ?? end)
-          if (/["']/.test(html.slice(noteHtml[gap] as number, gapEnd))) drops = true
-        }
+        // A tag of the note's HTML never ends outside its own range, unless an open attribute value or a missing `>`
+        // carried it over markdown-it's own tags and text.
+        if (end > (noteHtml[range + 1] as number)) drops = true
       }
     },
     () => {

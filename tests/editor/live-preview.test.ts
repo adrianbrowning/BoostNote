@@ -366,7 +366,8 @@ describe('details widgets', () => {
       expect(texts(`${doc}\n\nafter‸`), doc).toEqual([])
     }
     const attribute = '<details>\n<summary title="a\n\n</details>">S</summary>\n\nbody\n\n</details>'
-    expect(texts(`${attribute}\n\nafter‸`)).toEqual([attribute])
+    // The open value runs over markdown-it's own tags, so the rendered check keeps the details as source.
+    expect(texts(`${attribute}\n\nafter‸`)).toEqual([])
   })
 
   it('keeps a details holding a tag left open by an HTML block as source, up to a Markdown block or a link reference', () => {
@@ -574,9 +575,10 @@ describe('details widgets', () => {
     }
   })
 
-  it('counts a details tag whose > comes in a later block in the block that holds the >', () => {
+  it('keeps a details whose closing tag’s > comes in a later block as source', () => {
+    // The tag runs over markdown-it's own paragraph, so it ends outside the note's HTML.
     const doc = '<details>\n<summary>S</summary>\n\nbody\n\n</details\n\ntext'
-    expect(texts(`${doc}\n\nafter‸`)).toEqual([doc])
+    expect(texts(`${doc}\n\nafter‸`)).toEqual([])
   })
 })
 
