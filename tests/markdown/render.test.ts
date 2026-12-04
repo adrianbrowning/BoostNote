@@ -80,6 +80,13 @@ describe('renderMarkdown', () => {
     expect(out).toContain('<code class="language-nolang">&lt;b&gt;\n</code>')
   })
 
+  it('wraps fenced code in a code-block pre, with no class for a plain fence', async () => {
+    expect(await html('```\na < b\n```\n')).toContain('<pre class="code-block"><code>a &lt; b\n</code></pre>')
+    expect(await html('```nolang\n<b>\n```\n')).toContain(
+      '<pre class="code-block"><code class="language-nolang">&lt;b&gt;\n</code></pre>',
+    )
+  })
+
   it('sanitises raw HTML with an allow-list', async () => {
     const out = await html(
       '<script>alert(1)</script>\n\n<img src="x.png" onerror="alert(1)"><a href="javascript:alert(1)">x</a>' +

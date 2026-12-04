@@ -1,14 +1,13 @@
 import { randomBytes } from 'node:crypto'
-import MarkdownIt, { type Env, type StateCore, type Token } from 'markdown-it'
-import footnote from 'markdown-it-footnote'
+import type { Env } from 'markdown-it'
 import sanitizeHtml from 'sanitize-html'
 
 import { renderMath } from '../editor/render/math.ts'
 import { HTML_POLICY } from '../shared/html-policy.ts'
+import { codeBlockHtml, createMarkdownIt, escapeHtml, fenceLanguage, mathBlockHtml } from '../shared/markdown-it.ts'
 import { isRelativeLink, parentOf, relativeId, resolveNoteLink, splitNoteExtension } from '../shared/vault-ids.ts'
 import { parseNoteText } from '../vault/frontmatter.ts'
 import { highlight, loadLanguages } from './highlight.ts'
-import { mathPlugin } from './math.ts'
 
 export interface RenderOptions {
   /**
@@ -39,71 +38,12 @@ interface RenderEnv extends Env {
   hasMath: boolean
 }
 
-const escapeHtml = (text: string) =>
-  text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
-
 function slot(env: RenderEnv, html: string): string {
   env.slots.push(html)
   return `\uE000${env.nonce}:${env.slots.length - 1}\uE001`
 }
 
-const fenceLanguage = (token: Token) => token.info.trim().split(/\s+/)[0]?.toLowerCase() ?? ''
-
-/** `- [ ] item` / `- [x] item`: a disabled checkbox and the classes GitHub uses. */
-function taskLists(state: StateCore): void {
-  const tokens = state.tokens
-  for (let i = 2; i < tokens.length; i++) {
-    const inline = tokens[i]
-    const item = tokens[i - 2]
-    if (inline?.type !== 'inline' || tokens[i - 1]?.type !== 'paragraph_open' || item?.type !== 'list_item_open') {
-      continue
-    }
-    const match = /^\[([ xX])\](?: |$)/.exec(inline.content)
-    const first = inline.children?.[0]
-    if (!match || first?.type !== 'text') continue
-    first.content = first.content.slice(match[0].length)
-    const checkbox = new state.Token('html_inline', '', 0)
-    checkbox.content = `<input type="checkbox" class="task-list-item-checkbox" disabled${match[1] === ' ' ? '' : ' checked'}> `
-    inline.children?.unshift(checkbox)
-    item.attrJoin('class', 'task-list-item')
-    for (let j = i - 3; j >= 0; j--) {
-      const list = tokens[j]
-      if ((list?.type === 'bullet_list_open' || list?.type === 'ordered_list_open') && list.level === item.level - 1) {
-        if (!String(list.attrGet('class') ?? '').includes('contains-task-list'))
-          list.attrJoin('class', 'contains-task-list')
-        break
-      }
-    }
-  }
-}
-
-/** GitHub-style heading ids (`## Hello, World` → `hello-world`), numbered when repeated. */
-function headingIds(state: StateCore): void {
-  const seen = new Map<string, number>()
-  const tokens = state.tokens
-  for (let i = 0; i < tokens.length; i++) {
-    const open = tokens[i]
-    if (open?.type !== 'heading_open') continue
-    const text = (tokens[i + 1]?.children ?? []).map((child) => child.content).join('')
-    const base =
-      text
-        .toLowerCase()
-        .trim()
-        .replace(/[^\p{L}\p{N}\s_-]/gu, '')
-        .replace(/\s/g, '-') || 'section'
-    const count = seen.get(base) ?? 0
-    seen.set(base, count + 1)
-    open.attrSet('id', count === 0 ? base : `${base}-${count}`)
-  }
-}
-
-const md = new MarkdownIt({ html: true, linkify: true })
-  .use(footnote)
-  .use(mathPlugin)
-  .use((parser) => {
-    parser.core.ruler.after('inline', 'task_lists', taskLists)
-    parser.core.ruler.push('heading_ids', headingIds)
-  })
+const md = createMarkdownIt()
 
 // `env` is always the `RenderEnv` that `renderMarkdown` passes to `parse` and `render`.
 md.renderer.rules.math_inline = (tokens, index, _options, env) => {
@@ -118,7 +58,7 @@ md.renderer.rules.math_block = (tokens, index, _options, env) => {
   if (!token) return ''
   const state = env as RenderEnv
   state.hasMath = true
-  return `<div class="math-block">${slot(state, renderMath(token.content, true))}</div>\n`
+  return mathBlockHtml(slot(state, renderMath(token.content, true)))
 }
 md.renderer.rules.fence = (tokens, index, _options, env) => {
   const token = tokens[index]
@@ -127,7 +67,7 @@ md.renderer.rules.fence = (tokens, index, _options, env) => {
   const language = fenceLanguage(token)
   if (language === 'math') {
     state.hasMath = true
-    return `<div class="math-block">${slot(state, renderMath(token.content, true))}</div>\n`
+    return mathBlockHtml(slot(state, renderMath(token.content, true)))
   }
   const diagram = language === 'mermaid' ? state.mermaid.get(token.content) : undefined
   if (diagram && 'svg' in diagram) return `<div class="mermaid-diagram">${slot(state, diagram.svg)}</div>\n`
@@ -137,11 +77,7 @@ md.renderer.rules.fence = (tokens, index, _options, env) => {
       `<div class="mermaid-error"><p>Mermaid: ${escapeHtml(diagram.error)}</p><pre><code>${escapeHtml(token.content)}</code></pre></div>\n`,
     )
   }
-  const languageClass = language === '' ? '' : ` class="language-${escapeHtml(language)}"`
-  return slot(
-    state,
-    `<pre class="code-block"><code${languageClass}>${highlight(token.content, token.info)}</code></pre>\n`,
-  )
+  return slot(state, codeBlockHtml(language, highlight(token.content, token.info)))
 }
 
 /**

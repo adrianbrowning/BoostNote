@@ -21,6 +21,8 @@
       "@lezer/highlight",
       "@lezer/markdown",
       "katex",
+      "markdown-it",
+      "markdown-it-footnote",
       "turndown",
       "turndown-plugin-gfm"
     ],

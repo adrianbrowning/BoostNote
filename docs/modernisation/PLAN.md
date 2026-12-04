@@ -480,7 +480,7 @@ H1 is skipped, whitespace collapsed, at most 160 characters.
 Plain Node, no Electron. `renderMarkdown(markdown, { resolveImage, rewriteLink, renderMermaid })`
 strips frontmatter and renders with markdown-it: GFM tables, strikethrough, linkify autolinks, task
 lists (disabled checkboxes, GitHub's classes), footnotes (`markdown-it-footnote`), GitHub-style
-heading ids (deduplicated `-1`, `-2`), math with the editor's rules (`src/markdown/math.ts` mirrors
+heading ids (deduplicated `-1`, `-2`), math with the editor's rules (`src/shared/markdown-math.ts` mirrors
 `src/editor/syntax/math.ts`: `$…$` not before a digit, `$$…$$`, ```` ```math ````) rendered by the
 editor's own KaTeX call, and fenced code highlighted server-side with the editor's parsers
 (`@codemirror/language-data` + `highlightCode`) and the same tag groups/colours as its highlight style.
@@ -495,6 +495,17 @@ output; in the app document a caller passes `idPrefix`, because an element id th
 property). Generated KaTeX, highlighted code and mermaid SVG are inserted *after* sanitising through slot
 tokens carrying a per-render random nonce, so a note cannot forge one. Relative image `src`s are resolved
 after sanitising too (`resolveImage`, async); relative link `href`s go through `rewriteLink`.
+
+The markdown-it configuration (html, linkify, footnotes, math, task lists, heading ids) lives in
+`src/shared/markdown-it.ts` (`createMarkdownIt`, no `node:` imports), so the live preview renders with
+the same parser: `renderMarkdownFragment(source, { resolveAssetUrl, idPrefix })`
+(`src/editor/render/fragment.ts`, markdown-it served through `remix.json` `allowPackages`) renders a
+Markdown string to a `DocumentFragment` through `sanitizeHtmlFragment`, with KaTeX inserted after
+sanitising through nonce slot tokens, fenced code other than ```` ```math ```` (mermaid included) as escaped
+text in `<pre class="code-block">` without syntax colours, a ```` ```math ```` fence as KaTeX block math as in
+the export, relative image `src`s through `resolveAssetUrl` and
+relative link `href`s as written. A footnote reference renders against the definitions in that string
+alone. A parity test holds it to `renderMarkdown`'s output.
 
 `htmlDocument` wraps the body in a standalone page: inline CSS (the editor's light palette), KaTeX's
 stylesheet with its WOFF2 fonts inlined as `data:` URIs (only when the note has math), and a CSP meta
