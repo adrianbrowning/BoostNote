@@ -20,11 +20,16 @@
       "@lezer/common",
       "@lezer/highlight",
       "@lezer/markdown",
+      "entities",
       "katex",
+      "linkify-it",
       "markdown-it",
       "markdown-it-footnote",
+      "mdurl",
+      "punycode.js",
       "turndown",
-      "turndown-plugin-gfm"
+      "turndown-plugin-gfm",
+      "uc.micro"
     ],
     "denyFiles": ["**/*.test.*"],
     "files": {

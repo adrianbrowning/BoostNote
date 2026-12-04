@@ -134,6 +134,53 @@ returns `{ view, setDoc(doc, { preserveSelection }), setReadOnly, setTheme, focu
   the selection is outside them. Blocks inside a quote or list item stay as source. While the view is
   unfocused (`live-preview/selection.ts` tracks focus in state via `EditorView.focusChangeEffect`) the
   selection counts as absent, so the whole note renders, including the construct under the cursor.
+- **HTML widget.** A top-level `<details>` construct becomes one block widget. `detailsConstructs` finds the
+  constructs with these rules and no others; a note outside them may show as source where the browser would
+  render a widget, which is safe. Every pass is linear in the note length: one walk of the syntax tree with no
+  recursion, one scan of the tags, and each open element pushed and popped once.
+  - *Stand-in HTML.* The scan reads one text standing in for markdown-it's HTML: HTML blocks and inline HTML as
+    written, `<p>`…`</p>` around other blocks, `"">` for markup with a quoted attribute (links, images,
+    headings, code fences, tasks, math), nothing for link reference definitions, and other text, code
+    included, with `<`, `>` and `"` blanked. So a comment, raw-text element, attribute value or tag left open
+    in one block runs on until that text ends it, except that an HTML block met while no top-level `details`
+    is open starts the scan afresh.
+  - *Details tags.* A start or end tag named `details` (any case), read as the browser's tokenizer reads tags:
+    never in comments (`<!-->` included), bogus comments (`<?…>`, `<!…>`, `<![CDATA[…>`, `</` before a
+    non-letter), attribute values (quoted only right after `=`), or the raw text of script (with its escaped
+    states), style, textarea, title, xmp, iframe, noembed and noframes up to an end tag of the same
+    name, and plaintext to the end. Each skip stops at the next HTML block where the scan may start afresh.
+  - *Scopes.* A heading, blockquote or list item ends every `details` opened in it at its end; details tags in
+    a table are ignored.
+  - *Closers.* A `</details>` closes the innermost open `details`, in its scope or outside it, and ends the
+    scopes opened inside that `details`, as in the browser; with none open it is ignored.
+  - *Constructs.* A construct opens at a top-level `details` (outside every scope) whose `<` starts an HTML
+    block, and ends at the last line of the first block that ends with every top-level `details` opened since
+    then closed, so sections written back to back in one HTML block form one construct. When no block end
+    closes them all, a construct whose own `</details>` came ends at the last block that ended with all its
+    sections closed. Unclosed and nested constructs are left out, and an HTML comment stays as source.
+
+  The widget (`DetailsWidget`) covers the construct's full lines. While the selection touches a construct, all its
+  lines show as exact source: no inner widget is built and no marker is hidden there. Its content is
+  `renderMarkdownFragment` of the
+  construct's source
+  (the export's markdown-it configuration, `src/shared/markdown-it.ts`; `remix.json` `allowPackages` lists
+  markdown-it, markdown-it-footnote and the runtime packages the browser loads for them, `entities`,
+  `linkify-it`, `mdurl`, `punycode.js` and `uc.micro`, which are direct dependencies so the asset server
+  resolves them), with
+  relative images through `resolveAssetUrl` and `idPrefix: 'user-content-'`, so a note id cannot clobber a
+  `window` global. The HTML goes through
+  `sanitizeHtmlFragment` (`render/sanitize.ts`), an allow-list DOM walker over an inert `<template>` that
+  reads the same allow-list as the export's sanitize-html, plain data in `src/shared/html-policy.ts`
+  (`HTML_POLICY`); note content is never assigned to `innerHTML` of a connected element. A click on a
+  summary (the first `<summary>` of its `<details>`; a later one is body content, and a `<details>` with none
+  gets a `Details` summary, the browser's label), or Enter or Space on a
+  focused one (summaries take `tabIndex` 0), opens or closes the disclosure
+  in the widget DOM only: the document and the cursor do not change, and `open` in the source sets only the
+  initial state. A click elsewhere in the widget, or an arrow key on any focused element in it, puts the cursor
+  at the construct's start, which shows the source. Other keys on a focused summary or body link never reach
+  the editor. Mod-click on a link (in the summary too) goes through `onOpenLink`; a plain click on a link does
+  not navigate.
+  `tests/e2e/live-preview-html.spec.ts` runs the sanitizer parity corpus in Chromium against sanitize-html.
 - **Syntax.** GFM via `@lezer/markdown` plus a small math extension (`syntax/math.ts`); `$5 and $6`
   stays text. Fenced code highlights with `@codemirror/language-data`, loaded on first use.
 - **Mermaid** is imported on first diagram (`render/mermaid.ts`), `securityLevel: 'strict'`, theme

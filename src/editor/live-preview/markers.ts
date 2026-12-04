@@ -3,6 +3,7 @@ import type { EditorState, Range } from '@codemirror/state'
 import { Decoration, type DecorationSet, type EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view'
 import type { SyntaxNode } from '@lezer/common'
 
+import { type DetailsConstruct, revealedConstructs } from './blocks.ts'
 import { editorFocused, selectionTouches } from './selection.ts'
 import { BulletWidget } from './widgets.ts'
 
@@ -23,9 +24,15 @@ const INLINE_MARKS: Record<string, string> = {
 /**
  * Inline live preview for `[from, to)`: styles headings, quotes, lists, code blocks and links, and hides
  * markdown markers (`#`, `*`, `_`, `` ` ``, `~~`, link brackets/URLs, `>`) unless the selection touches
- * the construct (or, for line-level markers, its line).
+ * the construct (or, for line-level markers, its line). Inside a details construct the selection touches,
+ * nothing is hidden or styled, so its exact source shows; `revealed` holds those constructs.
  */
-export function buildMarkerDecorations(state: EditorState, from = 0, to = state.doc.length): Range<Decoration>[] {
+export function buildMarkerDecorations(
+  state: EditorState,
+  from = 0,
+  to = state.doc.length,
+  revealed: readonly DetailsConstruct[] = revealedConstructs(state),
+): Range<Decoration>[] {
   const decorations: Range<Decoration>[] = []
   const doc = state.doc
   const lineTouched = (pos: number) => {
@@ -53,6 +60,7 @@ export function buildMarkerDecorations(state: EditorState, from = 0, to = state.
     enter(ref) {
       const node = ref.node
       const name = node.name
+      if (revealed.some((construct) => node.from >= construct.from && node.to <= construct.to)) return false
 
       const heading = HEADING_LEVEL.exec(name)
       if (heading) {
@@ -165,7 +173,10 @@ export function buildMarkerDecorations(state: EditorState, from = 0, to = state.
 
 function buildForView(view: EditorView): DecorationSet {
   const decorations: Range<Decoration>[] = []
-  for (const { from, to } of view.visibleRanges) decorations.push(...buildMarkerDecorations(view.state, from, to))
+  const revealed = revealedConstructs(view.state)
+  for (const { from, to } of view.visibleRanges) {
+    decorations.push(...buildMarkerDecorations(view.state, from, to, revealed))
+  }
   return Decoration.set(decorations, true)
 }
 

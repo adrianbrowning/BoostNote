@@ -10,13 +10,14 @@ import { buildMarkerDecorations, livePreviewMarkers } from '../../src/editor/liv
 import { editorFocusTracking, setEditorFocused } from '../../src/editor/live-preview/selection.ts'
 import {
   CheckboxWidget,
+  DetailsWidget,
   ImageWidget,
   MathWidget,
   MermaidWidget,
   TableWidget,
   toggleTaskAt,
 } from '../../src/editor/live-preview/widgets.ts'
-import { decorationList, hiddenTexts, markdownState } from './helpers.ts'
+import { decorationList, growthRatio, hiddenTexts, markdownState } from './helpers.ts'
 
 const hidden = (doc: string) => {
   const state = markdownState(doc)
@@ -203,6 +204,379 @@ describe('preview widgets', () => {
     const done = open.update(toggleTaskAt(open, 13) ?? {}).state
     expect(done.doc.toString()).toBe('- [x] open\n- [ ] done')
     expect(toggleTaskAt(state, 0)).toBeNull()
+  })
+})
+
+describe('details widgets', () => {
+  const DETAILS = '<details>\n<summary>More</summary>\n\nA paragraph with **bold**.\n\n</details>'
+
+  it('renders a top-level details construct as one block widget from the <details> line to the </details> line', () => {
+    const found = widgets(`Intro\n\n${DETAILS}\n\nafter‸`)
+    expect(found).toHaveLength(1)
+    expect(found[0]).toMatchObject({ block: true, text: DETAILS })
+    expect(found[0]?.widget).toBeInstanceOf(DetailsWidget)
+    expect(found[0]?.widget).toMatchObject({ source: DETAILS })
+  })
+
+  it('shows the source while the cursor is on any line of the construct or a selection overlaps it', () => {
+    const doc = `Intro\n\n${DETAILS}\n\nafter`
+    const start = doc.indexOf('<details>')
+    const lines = DETAILS.split('\n')
+    let lineStart = start
+    for (const line of lines) {
+      const lineEnd = lineStart + line.length
+      for (const pos of new Set([lineStart, lineEnd])) {
+        expect(widgets(`${doc.slice(0, pos)}‸${doc.slice(pos)}`), `cursor at ${pos} on line ${line}`).toEqual([])
+      }
+      lineStart = lineEnd + 1
+    }
+    expect(widgets(`In«tro\n\n<det»ails>${doc.slice(start + '<details>'.length)}`)).toEqual([])
+    // Both ends outside the construct, which lies inside the range.
+    expect(widgets(`In«tro\n\n${DETAILS}\n\naf»ter`)).toEqual([])
+  })
+
+  it('keeps an unmatched <details>, one in a blockquote and one in a list item as source', () => {
+    expect(widgets('<details>\n<summary>More</summary>\n\nbody\n\nafter‸')).toEqual([])
+    expect(widgets('> <details>\n> <summary>More</summary>\n>\n> body\n>\n> </details>\n\nafter‸')).toEqual([])
+    expect(widgets('- <details>\n  <summary>More</summary>\n\n  body\n\n  </details>\n\nafter‸')).toEqual([])
+    // Only indentation precedes this one on its line: it stays source because it is not a top-level block.
+    expect(widgets('- item\n\n  <details>\n  <summary>More</summary>\n\n  body\n\n  </details>\n\nafter‸')).toEqual([])
+  })
+
+  it('renders a nested details construct as part of the outer widget only', () => {
+    const nested =
+      '<details>\n<summary>Outer</summary>\n\n<details>\n<summary>Inner</summary>\n\ninner body\n\n</details>\n\nouter body\n\n</details>'
+    const found = widgets(`${nested}\n\nafter‸`)
+    expect(found).toHaveLength(1)
+    expect(found[0]).toMatchObject({ block: true, text: nested })
+    expect(found[0]?.widget).toMatchObject({ source: nested })
+    // The cursor reveals the outer source; the inner details there stays source too.
+    const revealed = widgets(nested.replace('outer body', 'outer ‸body'))
+    expect(revealed.filter((item) => item.widget instanceof DetailsWidget)).toEqual([])
+  })
+
+  it('renders the widget under the cursor while the editor is unfocused', () => {
+    const state = markdownState(`<details>\n<summary>Mo‸re</summary>\n\nbody\n\n</details>`, editorFocusTracking)
+    const found = decorationList(buildPreviewWidgets(state))
+    expect(found).toHaveLength(1)
+    expect(found[0]?.value.spec.widget).toBeInstanceOf(DetailsWidget)
+  })
+
+  it('keeps an HTML comment block as source', () => {
+    expect(widgets('<!-- note -->\n\nafter‸')).toEqual([])
+  })
+
+  /** A state for `prefix`, DETAILS and a paragraph, whose whole parse is in its field. */
+  const parsedAfter = (prefix: string) =>
+    // markdownState parses the whole doc; an empty transaction moves that tree into the state's field.
+    markdownState(`${prefix}${DETAILS}\n\nafter`).update({}).state
+  const widgetTexts = (state: EditorState) =>
+    decorationList(buildPreviewWidgets(state)).map((range) => state.sliceDoc(range.from, range.to))
+  /** Asserts that building widgets after `prefix(n)` finds DETAILS and grows linearly with `n`; parsing is untimed. */
+  const expectLinearAfter = (prefix: (n: number) => string, n: number) => {
+    const sizes: Record<number, string[]> = {}
+    const ratio = growthRatio(
+      (size) => ({ size, state: parsedAfter(prefix(size)) }),
+      ({ size, state }) => {
+        sizes[size] = widgetTexts(state)
+      },
+      n,
+    )
+    expect(sizes).toEqual({ [n]: [DETAILS], [4 * n]: [DETAILS] })
+    // Linear growth gives about 4 for the 4x input, quadratic about 16.
+    expect(ratio).toBeLessThan(8)
+  }
+
+  it('builds widgets for thousands of unmatched <details> blocks in linear time', () => {
+    expectLinearAfter((n) => '<details>\n\n'.repeat(n), 1000)
+  })
+
+  it.each(['<div a\n\n', '<div><!--\n\n', '<iframe>\n\n', '<div><!X\n\n', '<div></ x\n\n'])(
+    'builds widgets in linear time after thousands of HTML blocks that each leave %j open',
+    (block) => {
+      expectLinearAfter((n) => block.repeat(n), 2000)
+    },
+  )
+
+  it('builds widgets after a blockquote nested thousands of levels deep', () => {
+    const prefix = `${'> '.repeat(20000)}x\n\n`
+    expect(widgetTexts(parsedAfter(prefix))).toEqual([DETAILS])
+    expect(() => buildMarkerDecorations(markdownState(`${prefix}${DETAILS}`))).not.toThrow()
+  })
+
+  it('builds widgets in linear time for many closers in a deep blockquote', () => {
+    // Depth and closers both grow with n, so work per closer that grows with the depth shows as quadratic.
+    expectLinearAfter((n) => `${'> '.repeat(n / 4)}${'</details>'.repeat(n)}\n\n`, 8000)
+  })
+
+  it('renders back-to-back sections sharing an HTML block as one widget covering both', () => {
+    const both =
+      '<details>\n<summary>A</summary>\n\na body\n\n</details>\n<details>\n<summary>B</summary>\n\nb body\n\n</details>'
+    const found = widgets(`${both}\n\nafter‸`)
+    expect(found).toHaveLength(1)
+    expect(found[0]).toMatchObject({ block: true, text: both })
+  })
+
+  it('closes a construct on an inline </details> at the end of a paragraph', () => {
+    const inline = '<details>\n<summary>More</summary>\n\nbody</details>'
+    expect(widgets(`${inline}\n\nafter‸`).map((item) => item.text)).toEqual([inline])
+  })
+
+  it('builds no inner widget and hides no marker in a construct the cursor touches', () => {
+    const doc = '<details>‸\n<summary>More</summary>\n\n![a](a.png) **bold**\n\n## Head\n\n</details>'
+    expect(widgets(doc)).toEqual([])
+    expect(hidden(doc)).toEqual([])
+  })
+
+  it('ignores details tags inside comments, quoted attribute values and raw-text elements', () => {
+    for (const doc of [
+      '<details>\n<summary>More</summary>\n<!-- </details> -->\n\nbody\n\n</details>',
+      '<details>\n<summary>More</summary>\n<!-- <details> -->\n\nbody\n\n</details>',
+      '<details>\n<summary title="</details>">More</summary>\n\nbody\n\n</details>',
+      "<details>\n<summary title='<details>'>More</summary>\n\nbody\n\n</details>",
+      '<details>\n<summary>More</summary>\n\n<script>"</details>"</script>\n\nbody\n\n</details>',
+      '<details>\n<summary>More</summary>\n\n<style>/* <details> */</style>\n\nbody\n\n</details>',
+      '<details>\n<summary>More</summary>\n<textarea></details></textarea>\n\nbody\n\n</details>',
+      '<details>\n<summary>More</summary>\n\n<script data-x="</script>"><details></script>\n\nbody\n\n</details>',
+    ]) {
+      expect(
+        widgets(`${doc}\n\nafter‸`).map((item) => item.text),
+        doc,
+      ).toEqual([doc])
+    }
+  })
+
+  it('counts details tags inside a <pre> block as markup', () => {
+    const doc = '<details>\n<summary>More</summary>\n\n<pre></details></pre>'
+    expect(widgets(`${doc}\n\nafter‸`).map((item) => item.text)).toEqual([doc])
+  })
+
+  it('keeps a closed section when the block holding its closer opens a section that is never closed', () => {
+    const closed = '<details>\n<summary>A</summary>\n\na\n\n</details>\n<details>\n<summary>B</summary>'
+    expect(widgets(`${closed}\n\nb‸`).map((item) => item.text)).toEqual([closed])
+    const inline = '<details>\n<summary>A</summary>\n\nbody</details> <details>'
+    expect(widgets(`${inline}\n\nb‸`).map((item) => item.text)).toEqual([inline])
+  })
+
+  const texts = (doc: string) => widgets(doc).map((item) => item.text)
+  const sec = (name: string) => `<details>\n<summary>${name}</summary>\n\n${name} body\n\n</details>`
+  /** Wraps `inner` in a details section with a body and a closer, so a swallowed closer leaves one widget over all. */
+  const around = (inner: string) => `<details>\n<summary>S</summary>\n${inner}\n\nbody\n\n</details>`
+
+  it('ends a run of closed back-to-back sections at the last block that closes them all when the next is never closed', () => {
+    const run = `${sec('A')}\n${sec('B')}\n${sec('C')}\n<details>\n<summary>D</summary>`
+    expect(texts(`${run}\n\nd‸`)).toEqual([run])
+  })
+
+  it('carries an open comment, raw-text element, attribute value or tag from one HTML block into the next', () => {
+    for (const doc of [
+      around('<!--\n\n</details> -->'),
+      around('<script>\n\n</details></script>'),
+      around('<style>\n\n</details></style>'),
+      around('<textarea>\n\n</details></textarea>'),
+      '<details>\n<summary title="a\n\n</details>">S</summary>\n\nbody\n\n</details>',
+      around('<b\n\n</details>'),
+    ]) {
+      expect(texts(`${doc}\n\nafter‸`), doc).toEqual([doc])
+    }
+  })
+
+  it('ends a tag left open by an HTML block at the markup of a following Markdown block, not at a link reference', () => {
+    const paragraph = '<details>\n<summary>S</summary>\n<b\n\ntext\n\n</details>'
+    expect(texts(`${paragraph}\n\nafter‸`)).toEqual([paragraph])
+    const reference = around('<b\n\n[x]: /url\n\n</details>')
+    expect(texts(`${reference}\n\nafter‸`)).toEqual([reference])
+  })
+
+  it('closes a comment opened in an earlier block at a comment block or an inline comment', () => {
+    for (const doc of [
+      '<details>\n<summary>S</summary>\n<!--\n\n<!-- x -->\n\n</details>',
+      '<details>\n<summary>S</summary>\n<!--\n\ntext <!-- x --> more\n\n</details>',
+      // markdown-it writes processing instructions as written too.
+      '<details>\n<summary>S</summary>\n<!--\n\n<?php --> ?>\n\n</details>',
+      '<details>\n<summary>S</summary>\n<!--\n\ntext <?x --> ?> more\n\n</details>',
+    ]) {
+      expect(texts(`${doc}\n\nafter‸`), doc).toEqual([doc])
+    }
+  })
+
+  it('reads xmp, iframe, noembed, noframes and title content as raw text and plaintext to the end', () => {
+    for (const name of ['xmp', 'iframe', 'noembed', 'noframes', 'title', 'TITLE']) {
+      const doc = around(`<${name}></details></${name}>`)
+      expect(texts(`${doc}\n\nafter‸`), doc).toEqual([doc])
+    }
+    expect(texts(`${around('<plaintext></plaintext></details>')}\n\nafter‸`)).toEqual([])
+  })
+
+  it('reads noscript content as markup, as the widget parses it', () => {
+    const doc = '<details>\n<summary>S</summary>\n<noscript></details>'
+    expect(texts(`${doc}\n\nafter‸`)).toEqual([doc])
+  })
+
+  it('ends raw text only at an end tag of the same name, attributes and a slash allowed', () => {
+    for (const closer of ['</textarea foo="x">', '</textarea/>', '</TEXTAREA\n>']) {
+      const doc = `<details>\n<summary>S</summary>\n<textarea>x${closer}</details>`
+      expect(texts(`${doc}\n\nafter‸`), doc).toEqual([doc])
+    }
+    const longer = around('<textarea></textareax></details></textarea>')
+    expect(texts(`${longer}\n\nafter‸`)).toEqual([longer])
+  })
+
+  it('keeps a </details> inside a double-escaped script as script text', () => {
+    const doc = around('<script><!--<script></script></details></script>')
+    expect(texts(`${doc}\n\nafter‸`)).toEqual([doc])
+    const escaped = '<details>\n<summary>S</summary>\n<script><!--</script></details>'
+    expect(texts(`${escaped}\n\nafter‸`)).toEqual([escaped])
+  })
+
+  it('reads <!-->, <!---> and --!> as comment ends and bogus comments up to the first >', () => {
+    for (const line of ['<!--> </details>', '<!---> </details>', '<!-- x --!> </details>', '<!-- x ---> </details>']) {
+      const doc = `<details>\n<summary>S</summary>\n${line}`
+      expect(texts(`${doc}\n\nafter‸`), doc).toEqual([doc])
+    }
+    for (const bogus of ['<?php </details> ?>', '<![CDATA[ </details> ]]>', '<!X </details>', '</ x </details>']) {
+      const doc = around(bogus)
+      expect(texts(`${doc}\n\nafter‸`), doc).toEqual([doc])
+    }
+  })
+
+  it('reads tag names and attribute quotes as the browser does', () => {
+    for (const doc of [around('</details.x>'), around('<b x"y </details>')]) {
+      expect(texts(`${doc}\n\nafter‸`), doc).toEqual([doc])
+    }
+    const unquoted = '<details>\n<summary>S</summary>\n<b title=x"y></b></details>\n<i title="z"></i>'
+    expect(texts(`${unquoted}\n\nafter‸`)).toEqual([unquoted])
+  })
+
+  it('counts details tags inside inline markup of a paragraph', () => {
+    const doc = '<details>\n<summary>S</summary>\n\n**body</details>**'
+    expect(texts(`${doc}\n\nafter‸`)).toEqual([doc])
+  })
+
+  it('reads a tag named after an Object property as an ordinary tag', () => {
+    const doc = '<details>\n<summary>S</summary>\n<constructor></details>'
+    expect(texts(`${doc}\n\nafter‸`)).toEqual([doc])
+  })
+
+  it('scans each HTML block outside every open details tag afresh, as the widget renders it alone', () => {
+    for (const before of ['<xmp>', '<iframe>', '<div title="x']) {
+      expect(texts(`${before}\n\n${DETAILS}\n\nafter‸`), before).toEqual([DETAILS])
+    }
+  })
+
+  it('ends an attribute value an HTML block left open where the text or markup markdown-it writes ends it', () => {
+    for (const [open, between] of [
+      ["<b title='x", "it's fine"],
+      ['<b title="x', 'see [a](u)'],
+      ['<b title="x', '## Head'],
+      ['<b title="x', '![a](u)'],
+      ['<b title="x', '<https://e.com>'],
+      ['<b title="x', 'Head\n===='],
+      ['<b title="x', 'Head\n----'],
+      ['<b title="x', '```js\nx\n```'],
+      ['<b title="x', '- [ ] task'],
+      ['<b title="x', '$x$'],
+      ['<b title="x', '$$\nx\n$$'],
+    ]) {
+      const doc = `<details>\n<summary>S</summary>\n${open}\n\n${between}\n\n</details>`
+      expect(texts(`${doc}\n\nafter‸`), doc).toEqual([doc])
+    }
+    // markdown-it writes a quote in text as &quot;, so the value runs on and swallows the closer.
+    expect(texts('<details>\n<summary>S</summary>\n<b title="x\n\nsay "hi"\n\n</details>\n\nafter‸')).toEqual([])
+  })
+
+  it('ends a construct at a heading, blockquote or list item whose </details> closes it, as the browser does', () => {
+    for (const block of [
+      '## x</details>',
+      'x</details>\n---',
+      '> </details>',
+      '- a\n  </details>',
+      '1. a\n   </details>',
+      '> - a\n>   </details>',
+    ]) {
+      const construct = `<details>\n<summary>S</summary>\n\n${block}`
+      expect(texts(`${construct}\n\nbody\n\n</details>\n\nafter‸`), block).toEqual([construct])
+    }
+    const onlyCloser = '<details>\n<summary>S</summary>\n\n- item\n  </details>'
+    expect(texts(`${onlyCloser}\n\nafter‸`)).toEqual([onlyCloser])
+  })
+
+  it('closes details opened in a heading, blockquote, list item or table at its end, leaving the outer construct', () => {
+    for (const inner of [
+      '- <details><summary>i</summary>x</details>',
+      '## <details>',
+      '> <details>',
+      '- <details>',
+      '> <details>\n>\n> - a\n>   </details>',
+      '| a |\n| - |\n| </details> |',
+      '| a |\n| - |\n| <details> |',
+    ]) {
+      const doc = `<details>\n<summary>S</summary>\n\n${inner}\n\nbody\n\n</details>`
+      expect(texts(`${doc}\n\nafter‸`), inner).toEqual([doc])
+    }
+  })
+
+  it('ends the elements inside the details a </details> closes, so later tags there count outside them', () => {
+    // The list item's closer closes the quote's details and ends the list item: the next opener is the quote's.
+    const quote =
+      '<details>\n<summary>S</summary>\n\n> x <details>\n>\n> - a\n>   </details><details>\n>\n> y </details>'
+    const doc = `${quote}\n\nbody\n\n</details>`
+    expect(texts(`${doc}\n\nafter‸`)).toEqual([doc])
+    // The quote's closer closes N and ends the quote, so the next opener stays open: the last closer is its, not
+    // S's, and N runs on to it as back-to-back sections do, while S is never closed.
+    const nested = '<details>\n<summary>N</summary>\n\n> </details><details>\n\n</details>'
+    expect(texts(`<details>\n<summary>S</summary>\n\n${nested}\n\nafter‸`)).toEqual([nested])
+  })
+
+  it('skips the Markdown widgets inside a shown details widget', () => {
+    const construct =
+      '<details>\n<summary>More</summary>\n\n![a](a.png)\n\n- [ ] task\n\n| a |\n| - |\n| 1 |\n\n</details>'
+    const found = widgets(`${construct}\n\nafter‸`)
+    expect(found).toHaveLength(1)
+    expect(found[0]).toMatchObject({ block: true, text: construct })
+    expect(found[0]?.widget).toBeInstanceOf(DetailsWidget)
+    // The cursor shows the construct's exact source: no image widget either.
+    const revealed = widgets(construct.replace('![a](a.png)', '![a](a.png)‸'))
+    expect(
+      revealed.filter((item) => item.widget instanceof ImageWidget || item.widget instanceof DetailsWidget),
+    ).toEqual([])
+  })
+
+  it('renders two separate constructs as two widgets and reveals only the one the cursor is in', () => {
+    const second = DETAILS.replace('More', 'Less')
+    const doc = `${DETAILS}\n\nmiddle\n\n${second}\n\nafter`
+    const both = widgets(`${doc}‸`)
+    expect(both.map((item) => item.text)).toEqual([DETAILS, second])
+    expect(both.every((item) => item.widget instanceof DetailsWidget)).toBe(true)
+    const cursor = `${doc.replace('Less', 'Less‸')}`
+    expect(widgets(cursor).map((item) => item.text)).toEqual([DETAILS])
+    const state = markdownState(cursor)
+    const secondFrom = doc.lastIndexOf('<details>')
+    const hiddenIn = buildMarkerDecorations(state).filter(
+      (range) => range.value.point && !range.value.spec.widget && range.from >= secondFrom,
+    )
+    expect(hiddenIn).toEqual([])
+    expect(hidden(cursor)).toEqual(['**', '**'])
+  })
+
+  it('does not close a construct on a </details> in fenced or inline code', () => {
+    const construct =
+      '<details>\n<summary>More</summary>\n\n```html\n</details>\n```\n\nUse `</details>` to close.\n\n</details>'
+    expect(texts(`${construct}\n\nafter‸`)).toEqual([construct])
+  })
+
+  it('reads a </details> after an unclosed comment or script as comment or script text', () => {
+    for (const doc of [
+      '<details>\n<summary>More</summary>\n<!-- </details>\n\nbody\n\n</details>',
+      '<details>\n<summary>More</summary>\n<script></details>\n\nbody\n\n</details>',
+    ]) {
+      expect(texts(`${doc}\n\nafter‸`), doc).toEqual([])
+    }
+  })
+
+  it('counts a details tag whose > comes in a later block in the block that holds the >', () => {
+    const doc = '<details>\n<summary>S</summary>\n\nbody\n\n</details\n\ntext'
+    expect(texts(`${doc}\n\nafter‸`)).toEqual([doc])
   })
 })
 

@@ -185,7 +185,30 @@ const baseTheme = EditorView.baseTheme({
   '.cm-lp-table th, .cm-lp-table td': { border: '1px solid var(--lp-border)', padding: '4px 10px' },
   '.cm-lp-table th': { backgroundColor: 'var(--lp-code-bg)', fontWeight: '600' },
   '.cm-lp-table code': { fontFamily: MONO, fontSize: '0.88em' },
-  '.cm-lp-table a': { color: 'var(--lp-link)' },
+  // Every widget that renders note HTML (`cm-lp-rendered`) colours its links.
+  '.cm-lp-rendered a': { color: 'var(--lp-link)' },
+  // The rendered HTML holds markdown-it's line breaks between and inside blocks, which `.cm-content`'s
+  // preserved white-space would show; a `<pre>` keeps its own.
+  '.cm-lp-details': { padding: '0.25em 0', whiteSpace: 'normal' },
+  '.cm-lp-details summary': { cursor: 'pointer' },
+  '.cm-lp-details code, .cm-lp-details pre': { fontFamily: MONO, fontSize: '0.88em' },
+  '.cm-lp-details img': { maxWidth: '100%' },
+  '.cm-lp-details table': { borderCollapse: 'collapse' },
+  '.cm-lp-details th, .cm-lp-details td': { border: '1px solid var(--lp-border)', padding: '4px 10px' },
+  '.cm-lp-details th': { backgroundColor: 'var(--lp-code-bg)', fontWeight: '600' },
+  '.cm-lp-details blockquote': {
+    margin: '0',
+    paddingLeft: '1em',
+    borderLeft: '3px solid var(--lp-border)',
+    color: 'var(--lp-muted)',
+  },
+  '.cm-lp-details pre.code-block': {
+    padding: '12px 16px',
+    overflowX: 'auto',
+    backgroundColor: 'var(--lp-code-bg)',
+    borderRadius: '6px',
+  },
+  '.cm-lp-details .math-block': { overflowX: 'auto' },
   '.cm-lp-mermaid': { display: 'flex', justifyContent: 'center', padding: '0.5em 0', overflowX: 'auto' },
   '.cm-lp-mermaid svg': { maxWidth: '100%', height: 'auto' },
   '.cm-lp-mermaid-loading': { color: 'var(--lp-muted)', fontStyle: 'italic' },

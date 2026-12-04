@@ -2,8 +2,11 @@ import type { EditorState, TransactionSpec } from '@codemirror/state'
 import { type EditorView, WidgetType } from '@codemirror/view'
 
 import type { EditorTheme } from '../config.ts'
+import { isModClick, modClickLink } from '../links.ts'
+import { renderMarkdownFragment } from '../render/fragment.ts'
 import { renderMath } from '../render/math.ts'
 import { cachedMermaid, type MermaidResult, mermaidNodes, renderMermaid } from '../render/mermaid.ts'
+import { setEditorFocused } from './selection.ts'
 
 /** `•` in place of a `-`/`*`/`+` bullet when the cursor is elsewhere. */
 export class BulletWidget extends WidgetType {
@@ -128,12 +131,124 @@ export class TableWidget extends WidgetType {
   }
   toDOM(): HTMLElement {
     const wrap = document.createElement('div')
-    wrap.className = this.nested ? 'cm-lp-table cm-lp-table-nested' : 'cm-lp-table'
+    wrap.className = this.nested ? 'cm-lp-table cm-lp-rendered cm-lp-table-nested' : 'cm-lp-table cm-lp-rendered'
     wrap.innerHTML = this.html
     return wrap
   }
   ignoreEvent(): boolean {
     return false
+  }
+}
+
+/** The summary of `details`: as in HTML, its first `<summary>` child. */
+function disclosureSummary(details: Element): Element | undefined {
+  for (const child of details.children) if (child.localName === 'summary') return child
+  return undefined
+}
+
+/** Whether `summary` is the summary of its parent `<details>`. */
+function isDisclosureSummary(summary: Element): boolean {
+  const details = summary.parentElement
+  return details?.localName === 'details' && disclosureSummary(details) === summary
+}
+
+/**
+ * The `<summary>` that holds `target`, when that summary is a child of a `<details>`; null for a target
+ * elsewhere, such as the disclosure body. A later `<summary>` of a details is body content.
+ */
+function summaryAt(target: EventTarget | null): HTMLElement | null {
+  let summary = target instanceof Element ? target.closest('summary') : null
+  while (summary && !isDisclosureSummary(summary)) summary = summary.parentElement?.closest('summary') ?? null
+  return summary instanceof HTMLElement ? summary : null
+}
+
+function toggle(summary: HTMLElement): void {
+  const details = summary.parentElement as HTMLDetailsElement
+  details.open = !details.open
+}
+
+const ARROW_KEYS: Record<string, true> = { ArrowUp: true, ArrowDown: true, ArrowLeft: true, ArrowRight: true }
+
+/**
+ * A top-level `<details>` construct rendered with `renderMarkdownFragment`. Toggling is view-only: a click on a
+ * summary, or Enter or Space on a focused one, opens or closes its disclosure in the widget DOM and never edits
+ * the document or moves the cursor; a click on a summary nested in another toggles only the inner one. A click
+ * elsewhere in the widget, or an arrow key on any focused element in it, puts the cursor at the construct's
+ * start, which shows its source. A summary is the first `<summary>` of its `<details>`; a later one is body
+ * content, and a `<details>` with none gets a `Details` summary, the label the browser shows for it. The editor
+ * sees only a mousedown or click outside a summary (so `openLinkOnModClick` keeps a plain click on a body link
+ * from navigating), a Cmd/Ctrl-press on a link anywhere in the widget (so `openLinkOnModClick` opens it through
+ * `onOpenLink`) and a drop (so a dropped image goes into the note). Other keys, input and clipboard events on a
+ * focused summary or body link never reach the editor.
+ */
+export class DetailsWidget extends WidgetType {
+  constructor(
+    readonly source: string,
+    readonly resolveAssetUrl: (relPath: string) => string,
+  ) {
+    super()
+  }
+  eq(other: DetailsWidget): boolean {
+    return other.source === this.source && other.resolveAssetUrl === this.resolveAssetUrl
+  }
+  toDOM(view: EditorView): HTMLElement {
+    const wrap = document.createElement('div')
+    wrap.className = 'cm-lp-details cm-lp-rendered'
+    // A note id would otherwise become a `window` property of the app document (`window.boostnote`).
+    wrap.append(
+      renderMarkdownFragment(this.source, { resolveAssetUrl: this.resolveAssetUrl, idPrefix: 'user-content-' }),
+    )
+    // A loaded image changes the widget's height without a DOM mutation CodeMirror sees.
+    for (const img of wrap.querySelectorAll('img')) img.addEventListener('load', () => view.requestMeasure())
+    const showSource = () => {
+      view.dispatch({
+        selection: { anchor: view.posAtDOM(wrap) },
+        effects: setEditorFocused.of(true),
+        userEvent: 'select',
+      })
+      view.focus()
+    }
+    // A details without a summary gets the browser's fallback label as a real one: events on the fallback in the
+    // shadow tree reach the listeners as events on the details, which then could not tell it from the body.
+    for (const details of wrap.querySelectorAll('details')) {
+      if (disclosureSummary(details)) continue
+      const summary = document.createElement('summary')
+      summary.textContent = 'Details'
+      details.prepend(summary)
+    }
+    // The click listener cancels the native summary toggle and toggles itself, so a Mod-click on a link does not
+    // toggle. The keydown handler toggles on Enter or Space and cancels the click those keys would make, so they
+    // toggle once.
+    for (const summary of wrap.querySelectorAll<HTMLElement>('details > summary')) {
+      if (!isDisclosureSummary(summary)) continue
+      summary.tabIndex = 0
+      summary.addEventListener('click', (event) => {
+        event.preventDefault()
+        // A click on a summary nested in this one bubbles here too; only the innermost summary toggles.
+        if (!modClickLink(event) && summaryAt(event.target) === summary) toggle(summary)
+      })
+      summary.addEventListener('keydown', (event) => {
+        if (event.target !== summary || (event.key !== 'Enter' && event.key !== ' ')) return
+        event.preventDefault()
+        toggle(summary)
+      })
+    }
+    wrap.addEventListener('keydown', (event) => {
+      if (!ARROW_KEYS[event.key]) return
+      event.preventDefault()
+      showSource()
+    })
+    wrap.addEventListener('mousedown', (event) => {
+      if (event.button !== 0 || isModClick(event) || summaryAt(event.target)) return
+      event.preventDefault()
+      showSource()
+    })
+    return wrap
+  }
+  ignoreEvent(event: Event): boolean {
+    if (event.type === 'mousedown') return summaryAt(event.target) !== null && !modClickLink(event)
+    if (event.type === 'click') return summaryAt(event.target) !== null
+    return event.type !== 'drop'
   }
 }
 
