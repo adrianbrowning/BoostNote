@@ -4,9 +4,16 @@ import type { SyntaxNodeRef } from '@lezer/common'
 import { decodeHTMLAttribute } from 'entities'
 
 import { HTML_POLICY } from '../../shared/html-policy.ts'
-import { type FragmentHtml, fragmentHtml } from '../render/fragment.ts'
+import { definitionTarget, type FragmentHtml, fragmentHtml, normalizeReference } from '../render/fragment.ts'
 import { keepsInput } from '../render/sanitize.ts'
-import { type KeyedDefinitions, noteDefinitions, VOID_ELEMENTS } from './inline-html.ts'
+import {
+  noteDefinitions,
+  readsNoHtml,
+  SELF_CLOSING_LINE,
+  selfClosingRunEnd,
+  usedDefinitions,
+  VOID_ELEMENTS,
+} from './inline-html.ts'
 import { perState, perTree } from './memo.ts'
 import { selectionTouches } from './selection.ts'
 
@@ -34,6 +41,14 @@ const TEXT_NODES: Record<string, true> = {
   InlineMath: true,
   BlockMath: true,
 }
+/**
+ * A footnote that markdown-it-footnote moves out of place: an inline footnote `^[…]`, or a line that starts a footnote
+ * definition `[^label]:` (after the spaces, quote marks and list markers of a quote or list; a label holds no space or
+ * line break, as markdown-it-footnote reads it). Its content goes to the footnotes section at the end of the fragment
+ * (a definition nothing refers to is dropped), so tags in it are not where lezer reads them: a construct whose text
+ * holds markup in a footnote's reach gets the rendered check (`footnoteReachMarkup`).
+ */
+const FOOTNOTE = /\^\[|(?:^|\n)(?:[ \t>]|[-+*][ \t]|\d+[.)][ \t])*\[\^[^\] \n]+\]:/
 /** Nodes that markdown-it writes with a quoted attribute: targets, heading ids, code classes, checkboxes, KaTeX. */
 const QUOTED_MARKUP: Record<string, true> = {
   Link: true,
@@ -96,8 +111,10 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  * The top-level HTML constructs in document order: from an HTML block whose text starts with the start tag of an
  * allow-listed element (`OPENER_TAGS`: `<div align="center">`, `<p>`, `<table>`, `<details open>`) to the block
  * holding its matching end tag, nesting counted, or, for a void element with no end tag (a block `<img>`, on one line
- * or several), to the block holding its start tag's `>`. The rules, all that the scan follows; a note outside them
- * may show as source where the browser would render a widget, which is safe:
+ * or several), to the block holding its start tag's `>`. A top-level paragraph whose first line is one start tag
+ * ending in `/>` (`<img src="a.png" />`) counts as an HTML block, as markdown-it reads it (`SELF_CLOSING_LINE`). The
+ * rules, all that the scan follows; a note outside them may show as source where the browser would render a widget,
+ * which is safe:
  *
  * - **Elements.** Each element name that starts an HTML block is scanned on its own: only tags of that name open,
  *   close and bound its constructs by the rules below, while the **Inner tags** check reads tags of every name. Of
@@ -110,11 +127,14 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  * - **Stand-in HTML.** The scan reads one text standing in for markdown-it's HTML: HTML blocks and inline HTML
  *   as written, `<block>`…`</block>` around every other block (a name off the allow-list: it ends a tag left
  *   open as markdown-it's block tags do, but is no element of the note), `"">` at the start of markup that
- *   markdown-it writes with a quoted attribute (`QUOTED_MARKUP`), nothing for a link reference definition, and
- *   other text with `<`, `>` and `"` blanked, as markdown-it escapes them; code (`TEXT_NODES`) is text. So a
+ *   markdown-it writes with a quoted attribute (`QUOTED_MARKUP`), nothing for a link reference definition (a
+ *   top-level one is still a block of its own, so what it adds to the checks below counts only for a construct
+ *   whose opener and closer enclose it, never for a construct before or after it), and other text with `<`, `>`
+ *   and `"` blanked, as markdown-it escapes them; code (`TEXT_NODES`) is text. So a
  *   comment, raw-text element, attribute value or tag left open in one block runs on until that text ends it,
  *   except that an HTML block met while no top-level element of the scanned name is open starts the scan afresh,
- *   as the widget renders a construct starting there alone.
+ *   as the widget renders a construct starting there alone; a tag left open there is cut, and counts as a tag that
+ *   the text ends inside (**Inner tags**).
  * - **Tags.** A start or end tag of the scanned name in any case, read as the browser's tokenizer reads tags,
  *   never inside comments, bogus comments, attribute values or raw text (see `scanTags`). The raw-text elements
  *   are style, textarea, title, xmp, iframe, noembed and noframes (`RAW_TEXT`, up to an end tag of the same
@@ -131,36 +151,65 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  *   block that ended with all its sections closed. An unclosed construct is left out, and so is one nested in
  *   another that renders. A void element (`VOID_ELEMENTS`, such as `<img>` or `<hr>`) has no end tag: a construct
  *   it opens ends at the block holding its start tag's `>`.
- * - **Inner tags.** A construct of any element but `details` stays source when it holds markup that the browser drops
+ * - **Inner tags.** A construct stays source when it holds markup that the browser drops
  *   with its text: an HTML comment (`<!-- -->`), a bogus comment (a processing instruction `<?…>`, a declaration
  *   `<!…>`, a CDATA section `<![CDATA[…]]>`, `</` before a character other than a letter or `>`), `</>` or a tag that
- *   the text ends inside; a tag off the allow-list (`<script>`, `<style>`, `<blink>`); or an unmatched tag: a start
+ *   the text ends inside (or that a later HTML block cuts); a tag off the allow-list (`<script>`, `<style>`,
+ *   `<blink>`); an `input` the sanitizer drops (`dropsInput`: any but a checkbox); or an unmatched tag: a start
  *   tag of a non-void element with no end tag of its name in nesting order, an end tag with no start tag, or an end
  *   tag of a void element. Every such piece of markup and tag the scan reads in it counts (the stand-in `<block>`
- *   tags do not), in any block and scope. A construct that stays source shows its own tags as source, and the
- *   constructs inside it render by these rules, as inside an unclosed one. The inner tags and comments of a
- *   `<details>` construct are not checked: it renders by the rules above alone.
+ *   tags do not), in any block and scope. The scan reads only the markup lezer reads as HTML and markdown-it writes
+ *   as HTML in place: a tag, comment or processing instruction that lezer reads in an image's label is text, as
+ *   markdown-it writes the label, HTML and all, escaped into the image's `alt` attribute. Markup in text that
+ *   lezer reads as text but markdown-it may write as HTML (`<!doctype x>`, a comment in a subscript run) is left to
+ *   the rendered HTML check below. A construct that stays source shows its own tags as source, and the
+ *   constructs inside it render by these rules, as inside an unclosed one. `<details>` follows the same rules.
  * - **Rendered HTML.** The stand-in cannot tell every quote markdown-it writes (a linkified URL, a footnote
  *   reference, an aligned table cell; none for inline math), so an attribute value left open across blocks may end
- *   elsewhere in the widget's HTML. So a construct that would render by the rules above, other than a `<details>`
- *   one, is also rendered as its widget renders it (`fragmentHtml`, with the note's link reference definitions, read
- *   only for a source holding a `[`, as no other can hold a reference link or image), and
+ *   elsewhere in the widget's HTML, and lezer reads as text some markup that markdown-it writes as HTML (a lowercase
+ *   declaration `<!doctype x>`, a comment in a subscript run, an autolink that lezer reads over a comment, a comment in
+ *   a link reference definition markdown-it refuses and reads as a paragraph), and markdown-it-footnote writes the
+ *   HTML of a footnote out of place, in the footnotes section at the end (or drops a definition nothing refers to),
+ *   where lezer reads it in place. So a
+ *   construct that would render by the rules above and holds a tag that starts in one block and ends in a later one,
+ *   a footnote (`FOOTNOTE`: an inline `^[…]` in a top-level block other than HTML or code, or a definition
+ *   `[^label]:` at a line start there, after any quote marks and list markers, or read by lezer as a link reference
+ *   definition) whose construct's text as written also holds, in a footnote's reach (an inline footnote's bracketed
+ *   span; a definition's lines up to a blank line followed by a line indented less than 4 columns), a `<` that a
+ *   letter, `!`, `?` or `/` follows (`footnoteReachMarkup`; read in the
+ *   raw text, as markdown-it-footnote reads a definition on through lines lezer reads as code),
+ *   or a `<` of text that a letter, `!`, `?` or `/` follows (`unsure`), outside code (`TEXT_NODES`) and outside what
+ *   markdown-it reads no HTML in as lezer reads it (`readsNoHtml`: a backslash escape, an autolink holding no `<` after
+ *   its first, the destination or title of a link or image markdown-it reads as that link or image, not one with a
+ *   `javascript:` destination nor a link right after an unescaped `^`, which markdown-it reads as an inline footnote), or such a `<` in the text of a link reference definition that markdown-it does not read as lezer
+ *   does (`readsDefinition`), or a self-closing tag line (`SELF_CLOSING_LINE`) whose HTML block in markdown-it, which
+ *   runs on to the first blank line below it (`selfClosingRunEnd`), holds a block that lezer does not read as an HTML
+ *   block ending there too (code in a fence, heading, quote or list there is HTML to markdown-it, and what follows
+ *   that blank line in a `<pre` block holding it is Markdown to markdown-it), is also rendered as its widget renders
+ *   it (`fragmentHtml`, with the note's link reference definitions its source can look up, `usedDefinitions`, the
+ *   same ones its widget gets), and
  *   stays source when that HTML, read as the browser reads it, holds markup that the browser drops with its text, a
  *   tag off the allow-list, an `input` the sanitizer drops (one whose `type` is not `checkbox`), or a note tag left
  *   unmatched by the rules of the inner tags above (`dropsText`). A matched construct whose HTML holds none of these
- *   renders, such as `<p>\n<b title="x` … `## Head` … `</b></p>`. The constructs inside one kept source this way stay
- *   source with it.
+ *   renders, such as `<p>\n<b>x</b>` … `## Head` … `</p>`; one whose open attribute value runs over markdown-it's own tags stays source. The constructs inside one kept source this way stay
+ *   source with it. A construct with none of these is not rendered for its check (a `<` before a space, as in `1 < 2`, is
+ *   no markup in either parser), so typing inside it renders nothing with markdown-it until its widget shows.
  *
- * Every pass takes time linear in the note length, plus a binary search per construct (O(n log n) at worst): one
- * iterative walk of the syntax tree builds the stand-in HTML (`standInHtml`), and one scan per element name that
- * starts an HTML block (at most the allow-list's length) reads its tags (`elementConstructs`), pushing and popping
- * each open element once; one pass over the tags read in each scan then tells in constant time whether a construct
+ * Every pass takes time linear in the note length, plus binary searches (O(n log n) at worst): one iterative walk of
+ * the syntax tree builds the stand-in HTML (`standInHtml`; a link reference definition holding a `<` that may start
+ * markup has it read the note's definitions with markdown-it's block rules, once per document, `noteDefinitions`, which
+ * the widgets read too), one regular-expression pass finds where the text of a tag
+ * of each element name that starts an HTML block appears (`nameTagStarts`), and a scan per such name reads its tags
+ * (`elementConstructs`), pushing and popping each open element once. A name's scan reads only from the HTML block
+ * start before each place its name appears while no element of the name is open, and jumps over the rest, where the
+ * scan would start afresh at that block anyway; so a note whose HTML blocks open many different names is not read
+ * once per name (a name that is left open, or that appears in many paragraphs after one HTML block, still reads that
+ * part of the note). One pass over the tags read in each scan then tells in constant time whether a construct
  * holds only matched tags (`matchedTagRanges`), once binary searches find its first and last tags. The constructs
  * whose rendered HTML is checked do not overlap, so the renders and their scans together read each part of the note
- * at most once; each render reads the note's link reference definitions through a layer over them, not a copy
- * (`fragmentHtml`), so the definitions add no time per render. A construct source checked by the pass before under
- * the same references version (`KeyedDefinitions.referencesVersion`, kept while the references equal those of the
- * document `noteDefinitions` read last) is not rendered again (`lastChecks`). The result depends only on the document
+ * at most once; each render reads the used link reference definitions through a layer over them, not a copy
+ * (`fragmentHtml`). A construct source checked by the pass before with the same used definitions
+ * (`usedDefinitions`) is not rendered again (`lastChecks`). The result depends only on the document
  * and its syntax tree, so it is kept per tree (`perTree`): a selection-only transaction, or a second caller for the
  * same state, gets it without a new scan.
  */
@@ -168,10 +217,13 @@ export const htmlConstructs: (state: EditorState) => readonly HtmlConstruct[] = 
   const standIn = standInHtml(state)
   const { html, blocks } = standIn
   const restarts = blocks.filter((block) => block.htmlBlock).map((block) => block.start)
+  const names = openerNames(html, blocks)
+  const tagStarts = nameTagStarts(html, names)
   /** Each element's construct by its first line start. */
   const found = new Map<number, FoundConstruct>()
-  for (const name of openerNames(html, blocks)) {
-    for (const construct of elementConstructs(standIn, restarts, name)) found.set(construct.from, construct)
+  for (const name of names) {
+    const starts = tagStarts.get(name) ?? []
+    for (const construct of elementConstructs(standIn, restarts, name, starts)) found.set(construct.from, construct)
   }
   const outermost: HtmlConstruct[] = []
   /**
@@ -179,44 +231,45 @@ export const htmlConstructs: (state: EditorState) => readonly HtmlConstruct[] = 
    * overlapping it is left out, so each part of the note is rendered for a check at most once.
    */
   let claimed = -1
-  /** Whether the rendered HTML of each construct source this pass checked drops note text. */
-  const checks = new Map<string, boolean>()
+  /** The check of each construct source this pass checked: whether its rendered HTML drops note text, and its key. */
+  const checks = new Map<string, Check>()
   freshChecks = 0
-  let note: KeyedDefinitions | undefined
   for (const block of blocks) {
     const construct = found.get(block.from)
     if (!construct?.renders || construct.from < claimed) continue
     claimed = construct.to
-    if (construct.checked) {
+    if (construct.unsure) {
       const source = state.sliceDoc(construct.from, construct.to)
-      // A source with no `[` holds no reference link or image: the definitions cannot change its check.
-      const references = source.includes('[')
-      if (references) note ??= noteDefinitions(state)
-      let drops =
-        checks.get(source) ??
-        (!references || lastChecks.key === note?.referencesVersion ? lastChecks.checks.get(source) : undefined)
-      if (drops === undefined) {
+      // The same definitions as its widget's: the check renders the HTML the widget would.
+      const used = usedDefinitions(state, source)
+      let check = checks.get(source) ?? lastChecks.get(source)
+      if (check?.key !== used.key) {
         freshChecks++
-        drops = dropsText(fragmentHtml(source, { definitions: references ? note?.definitions : undefined }))
+        check = { key: used.key, drops: dropsText(fragmentHtml(source, { definitions: used.definitions })) }
       }
-      checks.set(source, drops)
-      if (drops) continue
+      checks.set(source, check)
+      if (check.drops) continue
     }
     outermost.push({ from: construct.from, to: construct.to })
   }
-  lastChecks = { key: note?.referencesVersion, checks }
+  lastChecks = checks
   return outermost
 })
 
+/** A construct's check: whether its rendered HTML drops note text, and the key of the definitions it rendered with. */
+interface Check {
+  drops: boolean
+  key: string
+}
+
 /**
- * The checks of the last `htmlConstructs` pass by construct source (`dropsText` of its rendered HTML), with the
- * references version (`KeyedDefinitions.referencesVersion`) of the link reference definitions they rendered with. A
- * check depends on those two alone (the widget renders its footnotes from its own source), so a pass takes it from
- * here when the pass before checked the same source under the same references version, or checked a source with no
- * `[` (which renders alike under any definitions), and an edit outside every construct renders none of them again. A
- * pass keeps only its own checks.
+ * The checks of the last `htmlConstructs` pass by construct source (`dropsText` of its rendered HTML), with the key of
+ * the link reference definitions the source can use (`usedDefinitions`) that they rendered with. A check depends on
+ * those two alone (the widget renders its footnotes from its own source), so a pass takes it from here when the pass
+ * before checked the same source with the same used definitions, and an edit outside every construct, or to a
+ * definition no construct uses, renders none of them again. A pass keeps only its own checks.
  */
-let lastChecks: { key: number | undefined; checks: Map<string, boolean> } = { key: undefined, checks: new Map() }
+let lastChecks = new Map<string, Check>()
 
 /** How many constructs the last `htmlConstructs` pass rendered for its check: those it could not take from the pass before. */
 let freshChecks = 0
@@ -232,8 +285,10 @@ export function freshConstructChecks(): number {
  * bogus comment, `</>`, a tag the text ends inside); a tag off the allow-list, whose element the sanitizer drops; an
  * `input` the sanitizer drops (`dropsInput`); or a note tag left unmatched. The note tags are those whose `<` is in
  * the note's HTML (`noteHtml`), matched by the rules of `matchedTagRanges`; a note tag that an attribute value left
- * open hides, up to a quote markdown-it writes, is no tag. markdown-it's own tags are all on the allow-list and are
- * not matched, and it escapes every other `<` of the note, so what this finds comes from the note's HTML.
+ * open, up to a quote markdown-it writes, is no tag. A note tag that runs past its own range of the note's HTML
+ * (an open attribute value or a missing `>` carried it over markdown-it's own tags and text) keeps the construct source.
+ * markdown-it's own tags are all on the allow-list and are not matched, and it escapes every other `<` of the note,
+ * so what this finds comes from the note's HTML.
  */
 function dropsText({ html, noteHtml }: FragmentHtml): boolean {
   let drops = false
@@ -247,7 +302,12 @@ function dropsText({ html, noteHtml }: FragmentHtml): boolean {
     (start, end, name, closing) => {
       if (!OPENER_TAGS.has(name) || (name === 'input' && !closing && dropsInput(html, start, end))) drops = true
       while ((noteHtml[range + 1] ?? Number.POSITIVE_INFINITY) <= start) range += 2
-      if ((noteHtml[range] ?? Number.POSITIVE_INFINITY) <= start) noteTags.push({ start, name, closing })
+      if ((noteHtml[range] ?? Number.POSITIVE_INFINITY) <= start) {
+        noteTags.push({ start, name, closing })
+        // A tag of the note's HTML never ends outside its own range, unless an open attribute value or a missing `>`
+        // carried it over markdown-it's own tags and text.
+        if (end > (noteHtml[range + 1] as number)) drops = true
+      }
     },
     () => {
       drops = true
@@ -286,18 +346,36 @@ function openerNames(html: string, blocks: readonly StandInBlock[]): Set<string>
 }
 
 /**
+ * For each of `names`, the ascending offsets in `html` of each `<name` and `</name` whose name, as a tag name runs (to
+ * a space, `/` or `>`), is that name in any case: a superset of where `scanTags` reads a tag of the name, in one pass.
+ */
+function nameTagStarts(html: string, names: ReadonlySet<string>): Map<string, number[]> {
+  const starts = new Map<string, number[]>()
+  for (const name of names) starts.set(name, [])
+  for (const match of html.matchAll(/<\/?([A-Za-z][^\s/>]*)/g)) {
+    starts.get((match[1] as string).toLowerCase())?.push(match.index)
+  }
+  return starts
+}
+
+/**
  * Every construct that `name` opens, nested ones included, in document order, by the rules of `htmlConstructs` for
- * the tags of `name` alone. `restarts` holds where each HTML block starts in `html`. Unless `name` is `details`, a
- * construct holding a tag off the allow-list or an unmatched tag (`matchedTagRanges`) does not render.
+ * the tags of `name` alone. `restarts` holds where each HTML block starts in `html`, and `tagStarts` where the text of
+ * a tag of `name` may start (`nameTagStarts`). While no element of `name` is open and no block waits to settle, the
+ * scan jumps to the last HTML block start at or before the next of `tagStarts`: the scan starts afresh there anyway,
+ * and nothing before it changes the result. A construct holding a tag off the allow-list or an unmatched tag
+ * (`matchedTagRanges`) does not render.
  */
 function elementConstructs(
-  { html, blocks, scopes, wrappers }: StandIn,
+  { html, blocks, scopes, wrappers, textMarkup, footnotes, footnoteMarkup }: StandIn,
   restarts: readonly number[],
   name: string,
+  tagStarts: readonly number[],
 ): FoundConstruct[] {
+  /** Where each tag that makes a construct `unsure` (see `FoundConstruct`) starts, ascending. */
+  const unsure: number[] = []
   const isVoid = VOID_ELEMENTS.has(name)
-  const checked = name !== 'details'
-  /** Every tag the scan reads in document order, the stand-in block tags left out; kept only when `checked`. */
+  /** Every tag the scan reads in document order, the stand-in block tags left out. */
   const tags: ReadTag[] = []
   /** Index in `wrappers` of the first stand-in block tag at or after the scan position. */
   let nextWrapper = 0
@@ -336,12 +414,12 @@ function elementConstructs(
       }
     }
   }
-  /** Moves the scan to the last block that starts at or before `index` of `html`, settling each block it leaves. */
+  /** Moves the scan to the last block that starts at or before `index` of `html`, settling the block it leaves. */
   const reach = (index: number) => {
-    for (let next = blocks[current + 1]; next && next.start <= index; next = blocks[current + 1]) {
-      settle(blocks[current]?.to ?? 0)
-      current++
-    }
+    if ((blocks[current + 1]?.start ?? Number.POSITIVE_INFINITY) > index) return
+    // Settling the block left empties `closed`, so the blocks after it up to `index` have nothing to settle.
+    settle(blocks[current]?.to ?? 0)
+    current = firstIndex(blocks, index + 1, (block) => block.start) - 1
   }
   /** Index in `scopes` of the first scope the scan has not entered. */
   let nextScope = 0
@@ -357,15 +435,39 @@ function elementConstructs(
     }
     popEnded(index)
   }
+  /** Index in `tagStarts` of the first one at or after the scan position. */
+  let nextTagStart = 0
+  /** Where the scan goes on from `from`: there, or a later HTML block start when nothing in between counts. */
+  const jump = (from: number) => {
+    if (depth !== 0) return from
+    // Settles the block the scan has left, so a construct it closed gets its end.
+    reach(from)
+    if (closed.length > 0) return from
+    while ((tagStarts[nextTagStart] ?? Number.POSITIVE_INFINITY) < from) nextTagStart++
+    const tagStart = tagStarts[nextTagStart]
+    if (tagStart === undefined) return html.length
+    const restart = restarts[firstIndex(restarts, tagStart + 1, (start) => start) - 1] ?? 0
+    if (restart <= from) return from
+    // No scope or element of `name` is open at a top-level HTML block start with no element of `name` open.
+    popEnded(restart)
+    nextScope = firstIndex(scopes, restart, (scope) => scope.start)
+    nextWrapper = firstIndex(wrappers, restart, (start) => start)
+    reach(restart)
+    return restart
+  }
   scanTags(
     html,
     restarts,
     () => depth === 0,
     (start, end, tagName, closing) => {
-      if (checked) {
-        while ((wrappers[nextWrapper] ?? Number.POSITIVE_INFINITY) < start) nextWrapper++
-        if (wrappers[nextWrapper] !== start) tags.push({ start, name: tagName, closing })
-      }
+      while ((wrappers[nextWrapper] ?? Number.POSITIVE_INFINITY) < start) nextWrapper++
+      if (wrappers[nextWrapper] !== start) tags.push({ start, name: tagName, closing })
+      const nextBlock = blocks[firstIndex(blocks, start + 1, (block) => block.start)]
+      const acrossBlocks = (nextBlock?.start ?? end) < end
+      if (acrossBlocks) unsure.push(start)
+      // An input the sanitizer drops counts as markup dropped with its text, off the allow-list.
+      if (tagName === 'input' && !closing && dropsInput(html, start, end))
+        tags.push({ start, name: '', closing: false })
       if (tagName !== name) return
       reach(start)
       enterScopes(start)
@@ -404,12 +506,13 @@ function elementConstructs(
       }
     },
     (start) => {
-      if (checked) tags.push({ start, name: '', closing: false })
+      tags.push({ start, name: '', closing: false })
     },
+    jump,
   )
   reach(html.length)
   settle(blocks[current]?.to ?? 0)
-  const matched = checked ? matchedTagRanges(tags) : undefined
+  const matched = matchedTagRanges(tags)
   const constructs: FoundConstruct[] = []
   for (const { from, start, to, fallback } of openers) {
     const end = to ?? fallback
@@ -418,25 +521,113 @@ function elementConstructs(
     const after = blocks[firstIndex(blocks, end, (block) => block.to) + 1]?.start ?? html.length
     const firstTag = firstIndex(tags, start, (tag) => tag.start)
     const endTag = firstIndex(tags, after, (tag) => tag.start)
-    constructs.push({ from, to: end, renders: !matched || matched(firstTag, endTag), checked })
+    const unsureTag = unsure[firstIndex(unsure, start, (at) => at)] ?? Number.POSITIVE_INFINITY
+    const markup = textMarkup[firstIndex(textMarkup, start, (at) => at)] ?? Number.POSITIVE_INFINITY
+    const footnote = footnotes[firstIndex(footnotes, start, (at) => at)] ?? Number.POSITIVE_INFINITY
+    const reachMarkup = footnoteMarkup[firstIndex(footnoteMarkup, from, (at) => at)] ?? Number.POSITIVE_INFINITY
+    const unsureNow = unsureTag < after || markup < after || (footnote < after && reachMarkup < end)
+    constructs.push({ from, to: end, renders: matched(firstTag, endTag), unsure: unsureNow })
   }
   return constructs
 }
 
 /**
- * A construct of one element (`elementConstructs`); `renders` is false when its tags keep it source, and `checked` is
- * true unless the element is `details`, whose inner tags and rendered HTML are not checked.
+ * Where each `<` that a letter, `!`, `?` or `/` follows lies in the reach of a footnote (`FOOTNOTE`) in `source`, as
+ * written, ascending: markup that markdown-it-footnote may carry out of place. An inline `^[…]` reaches over its
+ * bracketed span, to its matching `]`, else to the end of its paragraph (a blank line). A definition `[^label]:`
+ * reaches from its line through the following lines up to a blank line followed by a line indented less than 4
+ * columns, as markdown-it-footnote reads a definition on through lazy lines and lines indented 4 or more columns
+ * after a blank line, which lezer may read as code or as other blocks; a `<` in code or a code span counts too, which
+ * is safe. A plain reference `[^1]` moves nothing, so markup outside every reach, a construct's own tags included,
+ * does not count. One pass over the text: an inline footnote or a definition that starts inside the reach of an
+ * earlier definition is skipped, as that reach already holds its own; an inline footnote that starts inside an
+ * earlier inline span is skipped too, and a definition that starts inside one is scanned from that span's end.
+ */
+function footnoteReachMarkup(source: string): number[] {
+  const markup: number[] = []
+  /** Where the markup before is collected. */
+  let covered = 0
+  /** Where the last definition's reach ends; a definition that starts before it reaches no further. */
+  let definitionEnd = 0
+  /** The next `<` the search reads, or -1; it only moves forward, so every reach's search together reads the note once. */
+  let nextLt = source.indexOf('<')
+  const collect = (from: number, to: number) => {
+    const start = Math.max(from, covered)
+    if (nextLt !== -1 && nextLt < start) nextLt = source.indexOf('<', start)
+    for (; nextLt !== -1 && nextLt < to; nextLt = source.indexOf('<', nextLt + 1)) {
+      if (/^[A-Za-z!?/]$/.test(source.charAt(nextLt + 1))) markup.push(nextLt)
+    }
+    covered = Math.max(covered, to)
+  }
+  const lineEnd = (at: number) => {
+    const end = source.indexOf('\n', at)
+    return end === -1 ? source.length : end
+  }
+  const blank = (from: number, to: number) => /^[ \t]*$/.test(source.slice(from, to))
+  const indent = (from: number) => {
+    let column = 0
+    for (let at = from; ; at++) {
+      const char = source.charAt(at)
+      if (char === ' ') column++
+      else if (char === '\t') column += 4 - (column % 4)
+      else return column
+    }
+  }
+  for (const match of source.matchAll(new RegExp(FOOTNOTE.source, 'g'))) {
+    const start = match.index
+    if (match[0] === '^[') {
+      if (start < covered) continue
+      let depth = 1
+      let at = start + 2
+      for (; at < source.length && depth > 0; at++) {
+        const char = source.charAt(at)
+        if (char === '\\') at++
+        else if (char === '[') depth++
+        else if (char === ']') depth--
+        else if (char === '\n' && blank(at + 1, lineEnd(at + 1))) break
+      }
+      collect(start, at)
+      continue
+    }
+    if (start < definitionEnd) continue
+    // From the line that holds the later of the definition and the end of the inline span before (see above).
+    let end = lineEnd(source.lastIndexOf('\n', Math.max(start + match[0].length - 1, covered) - 1) + 1)
+    while (end < source.length) {
+      const next = end + 1
+      const nextEnd = lineEnd(next)
+      if (blank(next, nextEnd)) {
+        // The whole run of blank lines at once, so each is read once.
+        let after = nextEnd + 1
+        while (after < source.length && blank(after, lineEnd(after))) after = lineEnd(after) + 1
+        if (after >= source.length || indent(after) < 4) break
+        end = after - 1
+      } else {
+        end = nextEnd
+      }
+    }
+    collect(start, end)
+    definitionEnd = end
+  }
+  return markup
+}
+
+/**
+ * A construct of one element (`elementConstructs`); `renders` is false when its tags keep it source (an `input` the
+ * sanitizer drops among them), and `unsure` is true when the stand-in alone cannot tell that its widget keeps its
+ * text: it holds a tag that starts in one block and ends in a later one, where markdown-it may write a quote that
+ * ends an attribute value elsewhere, a `<` of text that may start markup markdown-it reads as HTML (`StandIn.textMarkup`),
+ * or a footnote whose reach holds markup in its text, which markdown-it may write out of place (`footnoteReachMarkup`).
  */
 interface FoundConstruct extends HtmlConstruct {
   renders: boolean
-  checked: boolean
+  unsure: boolean
 }
 
 /**
  * A start or end tag that `scanTags` read: where it starts in the HTML scanned and its name in lower case. Markup that
  * the browser drops with its text (`scanTags`'s `onDropped`: a comment, a bogus comment such as `<?…>`, `</>` or a tag
- * the text ends inside) is read as a tag with an empty name, which is off the allow-list, so a construct of any element
- * but `details` (whose inner tags are not checked) holding one stays source.
+ * the text ends inside, or that a later HTML block cuts) is read as a tag with an empty name, which is off the
+ * allow-list, so a construct holding one stays source.
  */
 interface ReadTag {
   start: number
@@ -528,11 +719,37 @@ interface StandInScope {
 
 /** The stand-in HTML of a document (`standInHtml`). */
 interface StandIn {
+  /** The document's text. */
+  source: string
   html: string
   blocks: StandInBlock[]
   scopes: StandInScope[]
   /** Where each `<block>` and `</block>` that stands in for markdown-it's block tags starts in `html`, ascending. */
   wrappers: number[]
+  /**
+   * Where each `<` of text that a letter, `!`, `?` or `/` follows is in `html`, blanked, ascending, outside code and
+   * outside what markdown-it reads no HTML in (`readsNoHtml`): lezer read no HTML there, but markdown-it may (a
+   * lowercase declaration `<!doctype x>`, a comment in a subscript run, an autolink that lezer reads over a comment, a
+   * comment in the title of a link or image whose destination markdown-it refuses, or of a link right after an
+   * unescaped `^`, which markdown-it reads as an inline footnote), or HTML that lezer reads in an image's label, which
+   * the stand-in writes as text, as markdown-it writes it into the `alt` attribute. A link reference definition that
+   * holds such a `<` and that markdown-it does not read as lezer does (`readsDefinition`), or whose label starts with
+   * `^` (a footnote definition to markdown-it), adds one offset, where it would be, and so does each block that starts
+   * in the HTML block markdown-it reads from a self-closing tag line paragraph, from
+   * that line to the first blank line below it (`selfClosingRunEnd`), at the start of that block, unless lezer reads
+   * that block as an HTML block that ends there too: markdown-it reads that block as part of the paragraph's HTML
+   * block, code and all, and what follows the blank line as Markdown, though a lezer block may run on through it.
+   */
+  textMarkup: number[]
+  /**
+   * Where each top-level block other than HTML or code that holds a footnote (`FOOTNOTE`) starts, and each footnote
+   * definition, ascending. markdown-it moves a footnote to the footnotes section, so a construct holding one gets the
+   * rendered check when markup in its text lies in a footnote's reach (`footnoteReachMarkup`), which the footnote may
+   * carry out of place; a footnote whose reach holds no markup moves no tag, so its construct needs no check.
+   */
+  footnotes: number[]
+  /** `footnoteReachMarkup` of `source`, or empty when no block holds a footnote. */
+  footnoteMarkup: number[]
 }
 
 /**
@@ -548,18 +765,38 @@ function standInHtml(state: EditorState): StandIn {
   const blocks: StandInBlock[] = []
   const scopes: StandInScope[] = []
   const wrappers: number[] = []
+  const textMarkup: number[] = []
+  const footnotes: number[] = []
   /** The scopes the walk is in, innermost last. */
   const inScopes: StandInScope[] = []
   /** The document offset up to which the text of the nodes entered is in `html`. */
   let at = 0
   /** Nodes entered and not yet left, the Document left out. */
   let level = 0
-  const text = (to: number) => {
-    html += escapedText(source.slice(at, to))
+  /**
+   * The end of the HTML block that markdown-it reads from the last self-closing tag line paragraph
+   * (`selfClosingRunEnd`), or -1 for none: a top-level block that starts up to there may be HTML to markdown-it.
+   */
+  let runEnd = -1
+  /** Images entered and not yet left: markdown-it writes an image's label as its `alt` text, HTML and all. */
+  let imageDepth = 0
+  const read = (from: number, to: number) => source.slice(from, to)
+  /**
+   * Writes the source up to `to` as text; `code` when it is the content of a `TEXT_NODES` node or of one that
+   * markdown-it reads no HTML in (`readsNoHtml`), so no `<` of it goes to `textMarkup`.
+   */
+  const text = (to: number, code = false) => {
+    const part = source.slice(at, to)
+    if (!code) {
+      for (let index = part.indexOf('<'); index !== -1; index = part.indexOf('<', index + 1)) {
+        if (/^[A-Za-z!?/]$/.test(source.charAt(at + index + 1))) textMarkup.push(html.length + index)
+      }
+    }
+    html += escapedText(part)
     at = to
   }
-  const close = (node: SyntaxNodeRef) => {
-    text(node.to)
+  const close = (node: SyntaxNodeRef, code = false) => {
+    text(node.to, code)
     if (node.type.is('Block')) {
       wrappers.push(html.length)
       html += '</block>'
@@ -571,16 +808,61 @@ function standInHtml(state: EditorState): StandIn {
       if (node.name === 'Document') return
       if (level > 0) text(node.from)
       if (node.name === 'LinkReference') {
+        // A top-level definition is a block of its own, so its offsets fall in no construct before or after it.
+        if (level === 0) {
+          if (blocks.length > 0) html += '\n'
+          blocks.push({
+            start: html.length,
+            htmlBlock: false,
+            from: doc.lineAt(node.from).from,
+            to: doc.lineAt(node.to).to,
+          })
+        }
+        // markdown-it writes no HTML for a definition it reads; one it refuses becomes a paragraph, HTML and all.
+        // A definition in a self-closing tag line's HTML block is part of that block to markdown-it.
+        if (
+          node.from <= runEnd ||
+          (/<[A-Za-z!?/]/.test(read(node.from, node.to)) &&
+            (read(node.from, node.from + 2) === '[^' || !readsDefinition(state, node, read)))
+        ) {
+          textMarkup.push(html.length)
+        }
+        if (read(node.from, node.from + 2) === '[^') footnotes.push(html.length)
         at = node.to
         return false
       }
+      /** A paragraph that markdown-it reads as an HTML block (`SELF_CLOSING_LINE`), written as an HTML block is. */
+      let htmlParagraph = false
       if (level === 0) {
-        if (html !== '') html += '\n'
+        if (blocks.length > 0) html += '\n'
         at = node.from
-        const htmlBlock = node.name === 'HTMLBlock'
+        htmlParagraph =
+          node.name === 'Paragraph' &&
+          source.charAt(node.from) === '<' &&
+          SELF_CLOSING_LINE.test(source.slice(node.from, doc.lineAt(node.from).to))
+        const htmlBlock = htmlParagraph || node.name === 'HTMLBlock'
         blocks.push({ start: html.length, htmlBlock, from: doc.lineAt(node.from).from, to: doc.lineAt(node.to).to })
+        // markdown-it's HTML block from a self-closing tag line runs on to a blank line, through every block that
+        // lezer starts there (a fence, heading, quote or list), so code there may be HTML to it: the construct gets
+        // the rendered check. Only an HTML block that ends before that blank line is written raw as markdown-it reads
+        // it; one that runs on through it (a `<pre` holding a blank line) is Markdown to markdown-it after the blank.
+        if (node.from <= runEnd) {
+          if (!(htmlParagraph || HTML_NODES[node.name]) || node.to > runEnd) textMarkup.push(html.length)
+        } else {
+          runEnd = htmlParagraph ? selfClosingRunEnd(doc, node.from) : -1
+        }
+        if (
+          !(htmlParagraph || HTML_NODES[node.name] || TEXT_NODES[node.name]) &&
+          FOOTNOTE.test(source.slice(node.from, node.to))
+        ) {
+          footnotes.push(html.length)
+        }
       }
-      if (HTML_NODES[node.name]) {
+      if (imageDepth > 0 && HTML_NODES[node.name]) {
+        text(node.to)
+        return false
+      }
+      if (htmlParagraph || HTML_NODES[node.name]) {
         html += source.slice(node.from, node.to)
         at = node.to
         return false
@@ -596,19 +878,47 @@ function standInHtml(state: EditorState): StandIn {
         html += '<block>'
       }
       if (QUOTED_MARKUP[node.name]) html += '"">'
-      if (TEXT_NODES[node.name]) {
-        close(node)
+      // A `<` that markdown-it reads as text, as lezer does (`readsNoHtml`), starts no markup in either parser.
+      if (TEXT_NODES[node.name] || readsNoHtml(node, read)) {
+        close(node, true)
         return false
       }
+      if (node.name === 'Image') imageDepth++
       level++
     },
     leave(node) {
       if (node.name === 'Document') return
       level--
+      if (node.name === 'Image') imageDepth--
       close(node)
     },
   })
-  return { html, blocks, scopes, wrappers }
+  const footnoteMarkup = footnotes.length > 0 ? footnoteReachMarkup(source) : []
+  return { source, html, blocks, scopes, wrappers, textMarkup, footnotes, footnoteMarkup }
+}
+
+/**
+ * Whether markdown-it reads `node`, a lezer `LinkReference`, as the definition lezer reads there: the note's
+ * definitions (`noteDefinitions`) hold its label with the target its destination and title give (`definitionTarget`).
+ * Otherwise markdown-it may read its lines as a paragraph, as it does a definition whose destination it refuses
+ * (`javascript:`) or whose title it cannot read. A later definition of a label that an earlier one defines differently
+ * counts as unread, which is safe. `read` gives the document's text between two offsets.
+ */
+function readsDefinition(state: EditorState, node: SyntaxNodeRef, read: (from: number, to: number) => string): boolean {
+  let label: string | undefined
+  let destination: string | undefined
+  let title: string | undefined
+  for (let child = node.node.firstChild; child; child = child.nextSibling) {
+    if (child.name === 'LinkLabel') label = read(child.from + 1, child.to - 1)
+    else if (child.name === 'URL') destination = read(child.from, child.to)
+    else if (child.name === 'LinkTitle') title = read(child.from, child.to)
+  }
+  if (label === undefined || destination === undefined) return false
+  const target = definitionTarget(destination, title)
+  const references = noteDefinitions(state).definitions.references
+  const key = normalizeReference(label)
+  const known = Object.hasOwn(references, key) ? references[key] : undefined
+  return target !== undefined && known?.href === target.href && known.title === target.title
 }
 
 /**
@@ -620,9 +930,10 @@ function standInHtml(state: EditorState): StandIn {
  * one), bogus comments up to the first `>`, attribute values (quoted only right after `=`), and the content of
  * raw-text elements up to an end tag of the same name (script with its escaped and double-escaped states; plaintext
  * runs to the end). A tag name runs to a space, `/` or `>`. When a skip would run past an offset of `restarts`
- * (ascending) and `mayRestart()` holds, scanning starts afresh at that offset instead (a tag cut there is no tag and
- * is not reported); the skip then scans no further than that offset, so each character is scanned a bounded number
- * of times.
+ * (ascending) and `mayRestart()` holds, scanning starts afresh at that offset instead (a tag cut there is no tag, and
+ * `onDropped` gets its start, as the text before that offset ends inside it); the skip then scans no further than that
+ * offset, so each character is scanned a bounded number of times. `jump`, when given, gets each offset the scan would
+ * go on from and returns where it goes on instead (that offset or a later one).
  */
 function scanTags(
   html: string,
@@ -630,14 +941,17 @@ function scanTags(
   mayRestart: () => boolean,
   onTag: (start: number, end: number, name: string, closing: boolean) => void,
   onDropped: (start: number) => void,
+  jump: (from: number) => number = (from) => from,
 ): void {
   let nextRestart = 0
   /** The first offset of `restarts` after `from` when scanning may start afresh there, else the text's length. */
   const limitAfter = (from: number) => {
-    while ((restarts[nextRestart] ?? Number.POSITIVE_INFINITY) <= from) nextRestart++
+    if ((restarts[nextRestart] ?? Number.POSITIVE_INFINITY) <= from) {
+      nextRestart = firstIndex(restarts, from + 1, (start) => start)
+    }
     return mayRestart() ? (restarts[nextRestart] ?? html.length) : html.length
   }
-  for (let at = html.indexOf('<'); at !== -1; ) {
+  for (let at = html.indexOf('<', jump(0)); at !== -1; ) {
     const next = html.charAt(at + 1)
     let resume: number
     if (next === '!' || next === '?') {
@@ -664,15 +978,15 @@ function scanTags(
           const name = html.slice(nameFrom, nameTo).toLowerCase()
           onTag(at, end, name, closing)
           resume = closing ? end : rawTextEnd(html, name, end, limitAfter(at))
-        } else if (limit < html.length) {
-          resume = limit
         } else {
+          // A tag cut at a restart is no tag, and the text before the restart ends inside it.
           onDropped(at)
-          return
+          if (limit === html.length) return
+          resume = limit
         }
       }
     }
-    at = html.indexOf('<', Math.min(resume, limitAfter(at)))
+    at = html.indexOf('<', jump(Math.min(resume, limitAfter(at))))
   }
 }
 

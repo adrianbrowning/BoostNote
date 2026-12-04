@@ -209,7 +209,19 @@ const baseTheme = EditorView.baseTheme({
   '.cm-lp-html-block summary': { cursor: 'pointer' },
   '.cm-lp-html-block pre': { fontFamily: MONO, fontSize: '0.88em' },
   // Cells break only between words, as in '.cm-lp-table': lineWrapping's `overflow-wrap: anywhere` would cut them.
-  '.cm-lp-html-block table': { borderCollapse: 'collapse', overflowWrap: 'normal', wordBreak: 'normal' },
+  // As in '.cm-lp-table', a table wider than the column scrolls inside its own box, not the editor.
+  '.cm-lp-html-block table': {
+    display: 'block',
+    width: 'max-content',
+    maxWidth: '100%',
+    overflowX: 'auto',
+    borderCollapse: 'collapse',
+    overflowWrap: 'normal',
+    wordBreak: 'normal',
+  },
+  // One vertical margin for every block of a details body (headings and rules too), as in the reader pane; the first
+  // one's sets it off from the summary. It is sized by the editor font, so a heading's own font size does not widen it.
+  '.cm-lp-html-block details > :not(summary)': { margin: 'calc(0.5 * var(--editor-font-size, 16px)) 0' },
   '.cm-lp-html-block th, .cm-lp-html-block td': { border: '1px solid var(--lp-border)', padding: '4px 10px' },
   '.cm-lp-html-block th': { backgroundColor: 'var(--lp-code-bg)', fontWeight: '600' },
   '.cm-lp-html-block blockquote': {

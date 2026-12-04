@@ -138,16 +138,29 @@ returns `{ view, setDoc(doc, { preserveSelection }), setReadOnly, setTheme, focu
   opens an allow-listed element (`<div>`, `<p>`, a raw `<table>`, a block `<img>`, `<details>`, …) to the block
   holding its matching closing tag (nesting counted), or that one block for a void element or a block holding both
   tags. A block whose first tag is off the allow-list (`<script>`, `<style>`, `<iframe>`), an unmatched opening
-  tag, a construct other than `<details>` that holds an HTML comment or other markup the browser drops with its text
+  tag, a construct (`<details>` included) that holds an HTML comment or other markup the browser drops with its text
   (`<?…>`, `<!…>`, `<![CDATA[…]]>`), a tag off the allow-list or an unmatched tag, or whose widget HTML (markdown-it's
-  output for it, where an attribute value open across blocks may end elsewhere) holds such markup or tags or an
+  output for it) holds such markup or tags, a note tag that ends beyond its own range of the note's HTML (an open
+  attribute value or a missing `>` carried it over markdown-it's own tags and text), or an
   `input` the sanitizer drops (any but a checkbox), a block whose first tag is `<col>` (outside a table the browser
   drops what follows it; see `htmlConstructs`), a block that starts with an HTML comment and HTML in a blockquote
   or list item stay source, which is safe; a construct inside one kept as source renders as inside an unclosed one,
   unless its widget HTML kept the outer one source.
   `htmlConstructs` (`live-preview/html-blocks.ts`) finds the constructs; its JSDoc is the one place that holds the
-  exact rules (a stand-in for markdown-it's HTML whose tags it reads as the browser's tokenizer does, one linear scan
-  per element name that starts an HTML block, then a check of each construct's own rendered HTML).
+  exact rules (a stand-in for markdown-it's HTML whose tags it reads as the browser's tokenizer does, a scan per
+  element name that starts an HTML block, reading only from the HTML blocks where that name's tags appear, then a
+  check of a construct's own rendered HTML only when it holds a tag across blocks, a self-closing tag line whose
+  HTML block in markdown-it, which runs on to the first blank line below it, holds a block other than an HTML block
+  that ends before that blank line (so even code there is HTML to markdown-it, and an HTML block such as a `<pre`
+  that holds the blank line is Markdown to markdown-it after it), a footnote (an inline `^[…]` or a definition
+  `[^label]:`, which markdown-it moves to the footnotes section or drops) when the construct's text as written holds
+  a `<` before a letter, `!`, `?` or `/` in a footnote's reach (an inline footnote's bracketed span; a definition's
+  lines up to a blank line followed by a line indented less than 4 columns; a plain reference `[^1]` reaches
+  nothing, so a footnote whose reach holds no markup gets no check), or a `<`
+  of text before a letter, `!`, `?` or `/`, outside code and
+  outside what markdown-it also reads as text (an escape, an autolink, the destination or title of a link it reads
+  as that link, a link reference definition it reads as lezer does), which lezer reads as text but markdown-it may
+  read as HTML; HTML in an image's label is such text in the stand-in, as markdown-it writes it as the `alt` text).
 
   The widget (`HtmlBlockWidget`) covers the construct's full lines. While the selection touches a construct, all its
   lines show as exact source: no inner widget is built and no marker is hidden there. Its content is
@@ -188,11 +201,15 @@ returns `{ view, setDoc(doc, { preserveSelection }), setReadOnly, setTheme, focu
   shared with the HTML block widget), so a plain click on a link in it does not navigate. A last line break that nothing
   visible follows on the span's source line is left out, as the source line break already ends the line. While the
   selection touches the span its exact source shows, with no marker hidden and no inner widget built in it; a cursor
-  elsewhere in its paragraph keeps it rendered, and an unfocused editor renders it under the cursor too. The spans are
-  kept per syntax tree and the revealed ones per state (`live-preview/memo.ts`), and each pass takes a block's spans
-  from the pass before when the block's source and the note's link reference and footnote definitions are unchanged,
-  so a keystroke outside a definition walks and reads only the edited block again, and a selection-only change scans
-  no block.
+  elsewhere in its paragraph keeps it rendered, and an unfocused editor renders it under the cursor too. The spans and
+  their widgets are kept per syntax tree and the revealed spans per state (`live-preview/memo.ts`), so a selection-only
+  change builds no inline widget again (`spanWidgets` in `blocks.ts`). A block's spans and reading come only
+  from the pass just before (see `inlineHtmlSpans`), which holds none for the blocks of a self-closing tag line's run
+  (`SELF_CLOSING_LINE`, `selfClosingRunEnd`), as it skips them: a keystroke outside a definition that leaves the other
+  blocks as they were walks and reads only the edited block again, except that a keystroke that changes which blocks
+  such a run covers (editing its line so it no longer matches, or adding a blank line below it) walks and reads each
+  block it takes out of the run; a keystroke that changes which blocks the note holds (for example closing a code
+  fence above paragraphs) walks and reads each block it brings back; and a selection-only change scans no block.
 - **Syntax.** GFM via `@lezer/markdown` plus a small math extension (`syntax/math.ts`); `$5 and $6`
   stays text. Fenced code highlights with `@codemirror/language-data`, loaded on first use.
 - **Mermaid** is imported on first diagram (`render/mermaid.ts`), `securityLevel: 'strict'`, theme

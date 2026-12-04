@@ -164,3 +164,47 @@ test.describe('an HTML block', () => {
     await expect.poll(() => editor.locator('.cm-line').allTextContents()).toEqual(CENTERED_NOTE.split('\n'))
   })
 })
+
+test.describe('HTML widget layout', () => {
+  const SPACED =
+    '<details open>\n<summary>Spacing</summary>\n\nFirst paragraph.\n\n| a |\n| - |\n| b |\n\n> A quote.\n\n- An item\n\n## Heading\n\n## Next\n\n#### Sub\n\nLast paragraph.\n\n---\n\nEnd.\n\n</details>'
+  const WIDE = `<table><tr><td>${'wide'.repeat(200)}</td></tr></table>`
+  test.use({ files: { 'layout.md': `Intro paragraph.\n\n${SPACED}\n\n${WIDE}\n\nAfter paragraph.\n` } })
+
+  test('blocks in a details body are evenly spaced, a little below the summary', async ({ app }) => {
+    const { page } = app
+    await page.locator('[data-note="layout.md"]').click()
+    const details = page.locator('[data-editor]').getByRole('group').filter({ hasText: 'Spacing' })
+    await expect(details.getByText('First paragraph.')).toBeVisible()
+    const gaps = await details.evaluate((element) => {
+      const children = [...element.children]
+      return children.slice(1).map((child, i) => {
+        const before = children[i] as Element
+        return Math.round(child.getBoundingClientRect().top - before.getBoundingClientRect().bottom)
+      })
+    })
+    // summary → p, then p → table → blockquote → ul → h2 → h2 → h4 → p → hr → p.
+    expect(gaps).toHaveLength(10)
+    const [belowSummary, ...between] = gaps as [number, ...number[]]
+    expect(belowSummary).toBeGreaterThanOrEqual(4)
+    expect(between[0]).toBeGreaterThanOrEqual(8)
+    expect(new Set(between).size).toBe(1)
+  })
+
+  test('a raw HTML table wider than the column scrolls inside its widget, not the editor', async ({ app }) => {
+    const { page } = app
+    await page.locator('[data-note="layout.md"]').click()
+    const table = page.locator('[data-editor]').getByRole('table').filter({ hasText: 'wide' })
+    await expect(table).toBeVisible()
+    const sizes = await table.evaluate((element) => {
+      const widget = element.closest('.cm-lp-html-block') as HTMLElement
+      const scroller = element.closest('.cm-scroller') as HTMLElement
+      return {
+        tableScrolls: element.scrollWidth > element.clientWidth,
+        widgetFits: widget.scrollWidth <= widget.clientWidth,
+        editorFits: scroller.scrollWidth <= scroller.clientWidth,
+      }
+    })
+    expect(sizes).toEqual({ tableScrolls: true, widgetFits: true, editorFits: true })
+  })
+})

@@ -187,6 +187,22 @@ describe('inline HTML widgets', () => {
     ])
   })
 
+  it('renders a pair holding inline math, an autolink or a link destination or title with a `<`', () => {
+    for (const span of [
+      '<mark>$x < y$</mark>',
+      '<span>$a<b$</span>',
+      '<span><https://x></span>',
+      '<b>[a](<x y>)</b>',
+      '<b>[a](x "1 < 2")</b>',
+    ]) {
+      expect(
+        inline(`Text ${span} more\n\n‸`).filter((w) => w.inline),
+        span,
+      ).toEqual([{ inline: true, block: false, text: span }])
+    }
+    expect(inline('Text <span><ab:x<!--c--></span> more\n\n‸')).toEqual([])
+  })
+
   it('keeps a pair as source inside a footnote reference, as markdown-it reads no HTML there', () => {
     expect(inline('Text [^<b>n</b>] more\n\n[^<b>n</b>]: note\n\n‸')).toEqual([])
     // With no definition, markdown-it reads the brackets as text and the tags as HTML.
@@ -267,6 +283,20 @@ describe('inline HTML widgets', () => {
 
     expect(walkedBlocks()).toBe(1)
     expect(spans).toEqual(blocks.flatMap((_, i) => [`<kbd>K${i}</kbd>`, '<b>b</b>']))
+  })
+
+  it('takes a walked block’s reading from the pass before when only its heading marks changed', () => {
+    const parsed = (state: EditorState) => {
+      ensureSyntaxTree(state, state.doc.length, 5000)
+      return state.update({}).state
+    }
+    const state = parsed(markdownState('# A <kbd>K</kbd>\n\nPress <b>b</b> now\n\n‸'))
+    buildPreviewWidgets(state)
+    const edited = parsed(state.update({ changes: { from: 0, insert: '#' } }).state)
+    const spans = decorationList(buildPreviewWidgets(edited)).map((range) => edited.sliceDoc(range.from, range.to))
+    expect(walkedBlocks()).toBe(1)
+    expect(freshBlockReadings()).toBe(0)
+    expect(spans).toEqual(['<kbd>K</kbd>', '<b>b</b>'])
   })
 
   it('keeps tags in an image label as source when the label holds a linked or emphasized image', () => {
@@ -353,6 +383,20 @@ describe('inline HTML widgets', () => {
       500,
     )
     expect(ratio).toBeLessThan(8)
+  })
+
+  it('keeps each inline HTML widget it built on a selection-only change, and leaves out the one the cursor enters', () => {
+    const state = markdownState('Press <kbd>K</kbd> and <b>b</b> now\n\nnext‸').update({}).state
+    const spanWidgets = (current: EditorState) =>
+      decorationList(buildPreviewWidgets(current)).map((range) => ({
+        text: current.sliceDoc(range.from, range.to),
+        widget: range.value.spec.widget as unknown,
+      }))
+    const [kbd, bold] = spanWidgets(state)
+    expect([kbd?.text, bold?.text]).toEqual(['<kbd>K</kbd>', '<b>b</b>'])
+    const moved = state.update({ selection: { anchor: 'Press <kbd>K</kbd> and <b'.length } }).state
+    expect(spanWidgets(moved)).toEqual([kbd])
+    expect(spanWidgets(moved)[0]?.widget).toBe(kbd?.widget)
   })
 
   it('rebuilds after a selection-only change at about the cost of as many math widgets, as it scans no block again', () => {

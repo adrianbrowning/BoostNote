@@ -194,6 +194,87 @@ export function readDefinitions(note: string): NoteDefinitions {
 }
 
 /**
+ * The labels, normalized as markdown-it normalizes them (`normalizeReference`), that markdown-it's link and image
+ * rules look up as a reference in `source` read alone, as `renderMarkdownFragment` reads it: `source` is read twice
+ * with link references that record each label read during the inline phase, once with no label resolving and once
+ * with every label resolving. The reference block rule's duplicate check, which reads a definition's own label, is
+ * not recorded, so a definition in `source` that nothing in it uses gives no label. markdown-it's other inline rules
+ * read a code span, inline math, an autolink or inline HTML first, so a bracket in one gives no label. Which labels it
+ * looks up hangs on which resolve (a resolved link inside a link text keeps the outer text from being a link, a
+ * resolved reference link keeps its text from being read as other inline content), so the two reads together give
+ * the labels a read with the note's definitions looks up.
+ */
+export function lookedUpReferences(source: string): string[] {
+  const labels = new Set<string>()
+  const text = source.replaceAll('\0', '\uFFFD')
+  const rules = linkified.core.ruler.__rules__.filter((rule) => rule.enabled)
+  for (const resolved of [undefined, { href: '', title: '' }]) {
+    let recording = false
+    const references = new Proxy<NonNullable<Env['references']>>(
+      {},
+      {
+        get(_target, label) {
+          if (recording && typeof label === 'string') labels.add(label)
+          return resolved
+        },
+      },
+    )
+    const state = new linkified.core.State(text, linkified, { references })
+    for (const rule of rules) {
+      recording = rule.name === 'inline'
+      rule.fn(state)
+    }
+  }
+  return [...labels]
+}
+
+/** A link label as markdown-it normalizes it to look up a reference definition (`NoteDefinitions.references`). */
+export const normalizeReference: (label: string) => string = linkified.utils.normalizeReference
+
+/**
+ * Whether markdown-it's link rule reads the `(` at `from` of `source`, right after a link text's `]`, as an inline
+ * link that ends before `max`: an optional destination it accepts, an optional title, then `)`. Such a link looks no
+ * reference definition up; otherwise the rule falls back to a reference by the link text.
+ */
+export function readsInlineLink(source: string, from: number, max: number): boolean {
+  const skipSpace = (at: number) => {
+    let pos = at
+    while (pos < max && ' \t\n'.includes(source.charAt(pos))) pos++
+    return pos
+  }
+  let pos = skipSpace(from + 1)
+  if (pos >= max) return false
+  const destination = linkified.helpers.parseLinkDestination(source, pos, max)
+  if (destination.ok) {
+    if (linkified.validateLink(linkified.normalizeLink(destination.str))) pos = destination.pos
+    const start = pos
+    pos = skipSpace(pos)
+    const title = linkified.helpers.parseLinkTitle(source, pos, max)
+    if (pos < max && start !== pos && title.ok) pos = skipSpace(title.pos)
+  }
+  return pos < max && source.charAt(pos) === ')'
+}
+
+/**
+ * The target that markdown-it's reference rule reads from a link reference definition's destination and title as
+ * written (`title` undefined for none), as `NoteDefinitions.references` holds it: the normalized `href` and the
+ * `title`. `undefined` when it refuses either as a whole: a destination it does not accept (`javascript:`) or a title
+ * it cannot read, such as a `(…)` title holding an unescaped `(`.
+ */
+export function definitionTarget(
+  destination: string,
+  title: string | undefined,
+): { href: string; title: string } | undefined {
+  const read = linkified.helpers.parseLinkDestination(destination, 0, destination.length)
+  if (!read.ok || read.pos !== destination.length) return undefined
+  const href = linkified.normalizeLink(read.str)
+  if (!linkified.validateLink(href)) return undefined
+  if (title === undefined) return { href, title: '' }
+  const titleRead = linkified.helpers.parseLinkTitle(title, 0, title.length)
+  return titleRead.ok && titleRead.pos === title.length ? { href, title: titleRead.str } : undefined
+}
+
+/**
  * markdown-it's inline tokens for `source` (the inline text of a paragraph or heading, or a part of it), read with
  * the note's `definitions` (unset, none) and linkify on or off (`linkify`, as `renderMarkdownFragment` takes it).
  * Each top-level `html_inline` token holds its offset in `source` in `meta.from`; one in an image label (in an image

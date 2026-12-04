@@ -193,12 +193,12 @@ const ARROW_KEYS: Record<string, true> = { ArrowUp: true, ArrowDown: true, Arrow
 
 /**
  * A top-level HTML construct (`htmlConstructs`: a `<div>`, `<p>`, raw `<table>`, block `<img>`, `<details>` and the
- * other allow-listed elements) rendered with `renderMarkdownFragment` and the note's definitions (`noteDefinitions`),
- * so a reference link or image in it whose definition is elsewhere in the note renders as in the export. A widget whose
- * source holds no `[` gets no definitions (`NO_DEFINITIONS`), as it can hold no reference link or image; the widget
- * renders again when the note's link reference definitions change only when its source holds a `[`, and never when
- * only the footnote definitions do (its footnotes come from its own source), so an opened `<details>` stays open
- * across definition edits it cannot use. A click in the widget outside a summary, or an arrow key on any focused
+ * other allow-listed elements) rendered with `renderMarkdownFragment` and the note's link reference definitions its
+ * source can look up (`usedDefinitions`), so a reference link or image in it whose definition is elsewhere in the note
+ * renders as in the export. The widget renders again only when one of those definitions changes, never when another
+ * definition or a footnote definition does (its footnotes come from its own source), so an opened `<details>` holding
+ * a task item, an inline link or a footnote reference stays open across definition edits it cannot use. A click in
+ * the widget outside a summary, or an arrow key on any focused
  * element in it, puts the cursor at the construct's start, which shows its source.
  * Toggling a `<details>` in it is view-only: a click on a summary, or Enter or Space on a focused one, opens or
  * closes its disclosure in the widget DOM and never edits the document or moves the cursor; a click on a summary
@@ -219,9 +219,7 @@ export class HtmlBlockWidget extends WidgetType {
   }
   eq(other: HtmlBlockWidget): boolean {
     return (
-      other.source === this.source &&
-      other.resolveAssetUrl === this.resolveAssetUrl &&
-      other.note.referencesVersion === this.note.referencesVersion
+      other.source === this.source && other.resolveAssetUrl === this.resolveAssetUrl && other.note.key === this.note.key
     )
   }
   toDOM(view: EditorView): HTMLElement {

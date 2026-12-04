@@ -1,18 +1,34 @@
 import { syntaxTree } from '@codemirror/language'
 import type { EditorState, Text } from '@codemirror/state'
-import type { SyntaxNode } from '@lezer/common'
+import type { SyntaxNode, SyntaxNodeRef } from '@lezer/common'
 import type { Token } from 'markdown-it'
 
 import { HTML_POLICY } from '../../shared/html-policy.ts'
-import { type NoteDefinitions, readDefinitions, readInline } from '../render/fragment.ts'
+import {
+  lookedUpReferences,
+  type NoteDefinitions,
+  readDefinitions,
+  readInline,
+  readsInlineLink,
+} from '../render/fragment.ts'
 import { perState, perTree } from './memo.ts'
 import { selectionTouches } from './selection.ts'
 
 /**
  * The inline HTML spans of the note's top-level paragraphs and headings, in document order (`blockInlineSpans`). A
- * block whose source holds no `<` holds no tag, so it is skipped without a walk of its inline tree. A block whose
- * source the pass before also held takes its spans from there (`lastSpans`) when its spans need no definitions or
- * the note's definitions are unchanged, so an edit walks only the blocks it changed. The spans depend only on the
+ * block whose source holds no `<` holds no tag, so it is skipped without a walk of its inline tree. A paragraph whose
+ * first line is one start tag ending in `/>` (`SELF_CLOSING_LINE`) is an HTML block to markdown-it, which runs from
+ * that line to the first blank line below it (`selfClosingRunEnd`) through every block that lezer starts there (a
+ * fence, a heading), so that paragraph and those blocks hold no span whether its construct renders or stays source,
+ * and a source-kept one shows its tags as source. A block that starts after that blank line is Markdown to markdown-it
+ * again, even when a lezer block ran on through the blank line. A block whose source the pass before also held takes
+ * its spans from there (`lastSpans`) when it holds no tag pair, or when the
+ * note's link reference and footnote definitions are unchanged, so an edit outside a definition walks only the blocks
+ * it changed. Spans and readings come only from the pass just before, which holds none for the blocks of a
+ * self-closing tag line's run, as it skips them: a keystroke that changes which blocks such a run covers (editing its
+ * line so it no longer matches, or adding a blank line below it) walks and reads each block it takes out of the run,
+ * and a keystroke that changes which blocks the note holds (closing a code fence above paragraphs) walks and reads
+ * each block it brings back. The spans depend only on the
  * document and its syntax tree, so they are kept per tree (`perTree`): a selection-only transaction, or the marker
  * plugin after the state field, gets them without a new scan.
  */
@@ -23,11 +39,19 @@ export const inlineHtmlSpans: (state: EditorState) => readonly InlineSpan[] = pe
   const readings = new Map<string, BlockReading>()
   const blocks = new Map<string, BlockSpans>()
   const cursor = syntaxTree(state).cursor()
+  /** The end of the HTML block markdown-it reads from a self-closing line (`selfClosingRunEnd`), or -1 for none. */
+  let runEnd = -1
   if (cursor.firstChild()) {
     do {
+      if (cursor.from <= runEnd) continue
       if (!INLINE_HTML_PARENTS[cursor.name]) continue
       const text = state.doc.sliceString(cursor.from, cursor.to)
       if (!text.includes('<')) continue
+      // markdown-it reads such a paragraph, and the blocks below it up to a blank line, as an HTML block.
+      if (cursor.name === 'Paragraph' && SELF_CLOSING_LINE.test(text.slice(0, text.indexOf('\n') >>> 0))) {
+        runEnd = selfClosingRunEnd(state.doc, cursor.from)
+        continue
+      }
       let held = blocks.get(text) ?? lastSpans.get(text)
       if (held?.key !== undefined && held.key !== noteDefinitions(state).key) held = undefined
       if (!held) {
@@ -50,6 +74,30 @@ export const inlineHtmlSpans: (state: EditorState) => readonly InlineSpan[] = pe
 export const revealedInlineSpans: (state: EditorState) => readonly InlineSpan[] = perState((state) =>
   inlineHtmlSpans(state).filter((span) => selectionTouches(state, span.from, span.to)),
 )
+
+/**
+ * A line that is one complete start tag ending in `/>`, then only whitespace: an HTML block in markdown-it (CommonMark
+ * type 7, whose start tag may end in `/>`), but a paragraph in lezer, whose type-7 rule has no `/` before the `>`.
+ */
+export const SELF_CLOSING_LINE =
+  /^<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][A-Za-z0-9:._-]*(?:\s*=\s*(?:[^"'=<>`\s]+|'[^']*'|"[^"]*"))?)*\s*\/>\s*$/
+
+/**
+ * The end of the HTML block that markdown-it reads from the self-closing tag line (`SELF_CLOSING_LINE`) at `from`: the
+ * end of the line before the first blank line below it (a line of only spaces or tabs, as markdown-it's `isEmpty`
+ * reads it), or the end of the document. Every block that lezer starts up to there is part of that HTML block to
+ * markdown-it, whatever lezer reads it as; what follows the blank line is Markdown to markdown-it again, even inside a
+ * lezer block that runs on through it.
+ */
+export function selfClosingRunEnd(doc: Text, from: number): number {
+  let line = doc.lineAt(from)
+  while (line.number < doc.lines) {
+    const next = doc.line(line.number + 1)
+    if (/^[ \t]*$/.test(next.text)) break
+    line = next
+  }
+  return line.to
+}
 
 /** Top-level blocks whose inline HTML renders: paragraphs and headings. */
 const INLINE_HTML_PARENTS: Record<string, true> = {
@@ -135,8 +183,42 @@ export const VOID_ELEMENTS: ReadonlySet<string> = new Set([
 const INLINE_TAGS = new Set(PHRASING_TAGS.filter((tag) => HTML_POLICY.allowedTags.includes(tag)))
 /** HTML's void elements (`VOID_ELEMENTS`) among `INLINE_TAGS`, each a span on its own. */
 const VOID_TAGS = new Set([...VOID_ELEMENTS].filter((tag) => INLINE_TAGS.has(tag)))
-/** Inline nodes whose `<` markdown-it escapes as text, so they never hide HTML from a span. */
-const TEXT_SPANS: Record<string, true> = { InlineCode: true, Escape: true }
+/**
+ * Inline nodes whose `<` markdown-it reads as text, so they never hide HTML from a span: code spans and escapes,
+ * which it escapes, and inline math, whose rules (`src/shared/markdown-math.ts`) mirror lezer's (`syntax/math.ts`).
+ */
+const TEXT_SPANS: Record<string, true> = { InlineCode: true, Escape: true, InlineMath: true }
+
+/**
+ * Whether a node of an inline tree is text where markdown-it reads no HTML although its source holds a `<`: a
+ * `TEXT_SPANS` node, an autolink whose only `<` is its first character (markdown-it's autolink holds no further `<`),
+ * and the destination or title of a link or image that markdown-it reads as that inline link or image
+ * (`readsInlineLink`: not one whose destination it refuses, such as `javascript:`, where it reads the title as text
+ * and HTML, nor one right after an unescaped `^`, where markdown-it-footnote's `footnote_inline` rule, which runs
+ * before the link rule, reads `^[…]` as an inline footnote and the `(…)` as text and HTML). The inline rule calls it
+ * only outside images; `standInHtml` calls it for images too. `read` gives the document's text between two offsets.
+ */
+export function readsNoHtml(node: SyntaxNodeRef, read: (from: number, to: number) => string): boolean {
+  if (TEXT_SPANS[node.name]) return true
+  if (node.name === 'Autolink') return !read(node.from + 1, node.to).includes('<')
+  if (node.name !== 'URL' && node.name !== 'LinkTitle') return false
+  const link = node.node.parent
+  if (!link || (link.name !== 'Link' && link.name !== 'Image') || footnoteBefore(link.from, read)) return false
+  for (let mark = link.firstChild; mark; mark = mark.nextSibling) {
+    if (mark.name === 'LinkMark' && read(mark.from, mark.to) === '(') {
+      return readsInlineLink(read(link.from, link.to), mark.from - link.from, link.to - link.from)
+    }
+  }
+  return false
+}
+
+/** Whether an unescaped `^` comes right before `from`, so markdown-it reads a `[` there as an inline footnote. */
+function footnoteBefore(from: number, read: (from: number, to: number) => string): boolean {
+  let at = from - 1
+  if (at < 0 || read(at, from) !== '^') return false
+  while (at > 0 && read(at - 1, at) === '\\') at--
+  return (from - 1 - at) % 2 === 0
+}
 
 /** An inline HTML span in the document: a void tag, or from the `<` of an opening tag to the `>` of its closing tag. */
 interface InlineSpan extends SpanRendering {
@@ -188,14 +270,17 @@ interface OpenTags {
  * - An allow-listed closing tag pairs with the innermost unmatched opening tag of its name, as HTML nests them.
  *   An opening tag with no closing tag, and a closing tag with no opening tag, stay source.
  * - A pair stays source when it holds HTML that lezer's tree and markdown-it may read differently: any node
- *   in it, other than an inline parent, an image, an `HTMLTag` (the tag rules below apply to tags), a code span
- *   (`InlineCode`) or a backslash escape (`Escape`), whose source holds a `<`. That covers a comment, a
+ *   in it, other than an inline parent, an image, an `HTMLTag` (the tag rules below apply to tags) or a node
+ *   markdown-it reads as text (`readsNoHtml`: a code span, a backslash escape, inline math, an autolink with no `<`
+ *   after its first character, the destination or title of a link markdown-it reads as that link), whose source holds
+ *   a `<`. That covers a comment, a
  *   processing instruction and HTML that lezer keeps opaque, such as inside a superscript (`^…^`) or subscript
- *   (`~…~`) run, which markdown-it reads as HTML; code spans and escapes are excepted, as markdown-it escapes them.
+ *   (`~…~`) run, which markdown-it reads as HTML, and an autolink such as `<ab:x<!--c-->` that lezer reads over a
+ *   comment.
  * - A pair stays source when it holds a tag not in `INLINE_TAGS` (off `HTML_POLICY.allowedTags`, as `<script>` or
  *   `<blink>`, or block-level, as `<div>`), an unmatched tag or a pair that stays source. Opening tags left
  *   unmatched inside a pair are dropped, so they never pair across its closing tag.
- * - A pair stays source when an image in it holds a `<` outside a code span or escape, as in its label: an
+ * - A pair stays source when an image in it holds a `<` outside a code span, escape or inline math, as in its label: an
  *   image's alt text drops HTML, so it would not show. Tags in an image never pair.
  * - A span inside a later one is dropped for it.
  * - A pair renders only when markdown-it agrees with it (`spanRendering`), checked only for pairs that no pushed
@@ -213,13 +298,15 @@ interface OpenTags {
  *   text of a Markdown link, or between an `<a …>` and its `</a>`), where it turns no URL into a link of its own.
  *
  * One pass over the block's inline tree (`TreeCursor.iterate`): each tag is pushed and popped once, and the
- * walk reads the source of each other node it does not enter once; those nodes never overlap. For a block with
+ * walk reads the source of each other node it does not enter once (and of the link around a destination or title
+ * holding a `<` once more); those nodes never overlap. For a block with
  * a pair, markdown-it then reads its inline source once and the source of each span (outermost, so they never
  * overlap) at most twice; `readBlock` keeps those readings from one pass to the next while the block's inline source
  * and the note's definitions stay the same.
  */
 function blockInlineSpans(state: EditorState, block: SyntaxNode, readings: Map<string, BlockReading>): BlockSpans {
   const doc = state.doc
+  const readDoc = (from: number, to: number) => doc.sliceString(from, to)
   const pairs: TagPair[] = []
   /** Where each `HTMLTag` outside an image starts. */
   const tags = new Set<number>()
@@ -249,7 +336,10 @@ function blockInlineSpans(state: EditorState, block: SyntaxNode, readings: Map<s
         return undefined
       }
       if (imageDepth > 0 || node.name !== 'HTMLTag') {
-        if (!TEXT_SPANS[node.name] && doc.sliceString(node.from, node.to).includes('<')) poison = node.from
+        const text = doc.sliceString(node.from, node.to)
+        if (text.includes('<') && (imageDepth > 0 ? !TEXT_SPANS[node.name] : !readsNoHtml(node, readDoc))) {
+          poison = node.from
+        }
         return false
       }
       tags.add(node.from)
@@ -339,61 +429,94 @@ interface BlockReading {
   spans: Map<string, SpanRendering | undefined>
 }
 
-/**
- * A note's definitions (`readDefinitions`) with a key that is equal for equal definitions, and a version of the link
- * reference definitions, whatever the footnotes (an HTML block widget renders with the references alone): two
- * documents share a version only when their references are equal, and comparing versions takes constant time.
- */
+/** A note's definitions (`readDefinitions`), or the part of them a source can use, with a key equal for equal ones. */
 export interface KeyedDefinitions {
   definitions: NoteDefinitions
   key: string
-  referencesVersion: number
 }
 
 /**
- * The definitions an HTML block widget gets when its source holds no `[`: markdown-it reads a reference link or image
- * only from a `[`, so the note's definitions cannot change what it renders. Shared, with a version `noteDefinitions`
- * never hands out, so such a widget stays equal (`HtmlBlockWidget.eq`) across every edit of the definitions and no
- * whole-note read runs for it.
+ * The definitions an HTML block widget gets when its source can look up none of the note's link reference
+ * definitions (`usedDefinitions`), such as a source with no `[`. Shared, so no whole-note read runs for a source with
+ * no `[`, and such a widget stays equal (`HtmlBlockWidget.eq`) across every edit of the definitions.
  */
-export const NO_DEFINITIONS: KeyedDefinitions = {
-  definitions: { references: {}, footnotes: {} },
-  key: '',
-  referencesVersion: 0,
-}
+export const NO_DEFINITIONS: KeyedDefinitions = { definitions: { references: {}, footnotes: {} }, key: '' }
 
 /** The definitions of each document as markdown-it reads them. */
 const definitionsByDoc = new WeakMap<Text, KeyedDefinitions>()
 
-/** The definitions `noteDefinitions` read last, with the references key its version stands for. */
-let lastDefinitions: { note: KeyedDefinitions; referencesKey: string } | undefined
-
-/** The last references version handed out. */
-let referencesVersions = 0
+/** The definitions `noteDefinitions` read last. */
+let lastDefinitions: KeyedDefinitions | undefined
 
 /**
  * The link reference and footnote definitions of the document (`readDefinitions`), read once per document and shared
- * by the inline HTML spans and the HTML block widgets. A document whose references equal those of the document read
- * last keeps its version and a key equal to the last one is that same string; any other gets a new version. So
- * `HtmlBlockWidget.eq`, run once per widget on each change, compares references in constant time, also when a change
- * edits a definition.
+ * by the inline HTML spans and the HTML block widgets. A key equal to the one read last is that same string, so the
+ * inline spans of a block compare it in constant time across an edit that leaves the definitions as they were.
  */
 export function noteDefinitions(state: EditorState): KeyedDefinitions {
   let note = definitionsByDoc.get(state.doc)
   if (!note) {
     const definitions = readDefinitions(state.doc.toString())
-    const referencesKey = JSON.stringify(definitions.references)
-    const sameReferences = referencesKey === lastDefinitions?.referencesKey
-    const referencesVersion =
-      sameReferences && lastDefinitions ? lastDefinitions.note.referencesVersion : ++referencesVersions
-    let key = `[${referencesKey},${JSON.stringify(Object.keys(definitions.footnotes))}]`
-    if (key === lastDefinitions?.note.key) key = lastDefinitions.note.key
-    note = { definitions, key, referencesVersion }
-    lastDefinitions = { note, referencesKey }
+    let key = `[${JSON.stringify(definitions.references)},${JSON.stringify(Object.keys(definitions.footnotes))}]`
+    if (key === lastDefinitions?.key) key = lastDefinitions.key
+    note = { definitions, key }
+    lastDefinitions = note
     definitionsByDoc.set(state.doc, note)
   }
   return note
 }
+
+/** `usedDefinitions`' results for each note's definitions, by source. */
+const usedByNote = new WeakMap<KeyedDefinitions, Map<string, KeyedDefinitions>>()
+
+/**
+ * The link reference definitions of the note (`noteDefinitions`) that `source`, an HTML construct, can look up, keyed
+ * by their labels and destinations, so an HTML block widget and its check (`htmlConstructs`) render again only when a
+ * definition the source can use changes. The candidates are the labels markdown-it's link and image rules look up in
+ * the source read alone, as its widget renders it (`lookedUpReferences`), so a bracket in a code span, inline math,
+ * an autolink or inline HTML gives none. A source with no `[`, or whose candidates match no definition, gets
+ * `NO_DEFINITIONS`, with no whole-note read for the first. Kept per note and source, so the widgets and the check of
+ * one pass share it; a source's candidates are kept from the note read before too, so an edit elsewhere in the note
+ * reads no unchanged source again.
+ */
+export function usedDefinitions(state: EditorState, source: string): KeyedDefinitions {
+  if (!source.includes('[')) return NO_DEFINITIONS
+  const note = noteDefinitions(state)
+  let used = usedByNote.get(note)
+  if (!used) {
+    used = new Map()
+    usedByNote.set(note, used)
+  }
+  let result = used.get(source)
+  if (!result) {
+    if (labelsNote !== note) {
+      labelsBefore = labelsBySource
+      labelsBySource = new Map()
+      labelsNote = note
+    }
+    const labels = labelsBySource.get(source) ?? labelsBefore.get(source) ?? lookedUpReferences(source)
+    labelsBySource.set(source, labels)
+    const all = note.definitions.references
+    const references: NoteDefinitions['references'] = {}
+    let found = false
+    for (const label of labels) {
+      const definition = Object.hasOwn(all, label) ? all[label] : undefined
+      if (definition) {
+        references[label] = definition
+        found = true
+      }
+    }
+    result = found ? { definitions: { references, footnotes: {} }, key: JSON.stringify(references) } : NO_DEFINITIONS
+    used.set(source, result)
+  }
+  return result
+}
+
+/** The note whose definitions `usedDefinitions` read last. */
+let labelsNote: KeyedDefinitions | undefined
+/** The candidate labels (`lookedUpReferences`) of each source `usedDefinitions` read for `labelsNote`, and for the note before. */
+let labelsBySource = new Map<string, string[]>()
+let labelsBefore = new Map<string, string[]>()
 
 /**
  * markdown-it's block readings of the last `inlineHtmlSpans` pass by inline source, with the key of the definitions
