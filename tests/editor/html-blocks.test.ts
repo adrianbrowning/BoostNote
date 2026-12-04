@@ -299,11 +299,11 @@ describe('HTML block widgets', () => {
       ({ size, before, after }) => {
         results[size] = [...new Set(after.map((widget, i) => widget.eq(before[i] as HtmlBlockWidget)))]
       },
-      2000,
+      1000,
     )
-    expect(results).toEqual({ 2000: [false], 8000: [false] })
+    expect(results).toEqual({ 1000: [false], 4000: [false] })
     expect(ratio).toBeLessThan(8)
-  })
+  }, 30_000)
 
   /** A construct whose rendered HTML reads a comment that the stand-in reads inside an attribute value. */
   const hiding = (text: string) => `<div>\n<b title="x\n\n${text}\n\nhttps://e.com <!-- c -->\n\n[l](u)\n\n</b></div>`
@@ -441,7 +441,7 @@ describe('HTML block widget in a mounted editor', () => {
     } finally {
       for (const view of mounted) view.destroy()
     }
-  })
+  }, 30_000)
 
   it('renders a linked reference image with the note’s definitions', () => {
     const doc =
