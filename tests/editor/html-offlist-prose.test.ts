@@ -83,6 +83,8 @@ describe('off-list inline tags in the prose of an HTML block widget', () => {
     ['an off-list tag alone in a list item', details('a', '- <x-tag />')],
     ['an off-list tag alone in an ordered list item', details('a', '1. <x-tag />')],
     ['an off-list tag alone in a quote line', details('a', '> <x-tag />')],
+    ['an off-list block-name tag that starts a list item with text after it', details('a', '- <search>hi</search>')],
+    ['an off-list block-name tag that starts a quote line with text after it', details('a', '> <search>hi</search>')],
   ])('keeps %s as source', (_name, block) => {
     expect(widgets(`${block}\n\nafter‸`)).toEqual([])
   })

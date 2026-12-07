@@ -30,6 +30,13 @@ import { selectionTouches } from './selection.ts'
  */
 const RAW_TEXT = new Set(['style', 'textarea', 'title', 'xmp', 'iframe', 'noembed', 'noframes'])
 
+/** The tag names that start an HTML block of markdown-it's type 6 (its `html_blocks` list), at the start of a line. */
+const MARKDOWN_IT_BLOCK_NAMES: ReadonlySet<string> = new Set(
+  'address article aside base basefont blockquote body caption center col colgroup dd details dialog dir dl dt fieldset figcaption figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header hr html iframe legend li link main menu menuitem nav noframes ol optgroup option p param search section summary table tbody td tfoot th thead title tr track ul'.split(
+    ' ',
+  ),
+)
+
 /** Block and inline nodes that markdown-it writes into its HTML as their source text. */
 const HTML_NODES: Record<string, true> = {
   HTMLBlock: true,
@@ -163,7 +170,7 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  *   the text ends inside (or that a later HTML block cuts); a tag off the allow-list (`<script>`, `<style>`,
  *   `<blink>`) that starts an HTML block (an off-list tag that markdown-it reads as inline HTML in prose, such as
  *   `<x-tag />`, is no such tag: the widget writes it as escaped text, `isOffListTag`, and the stand-in as text; one
- *   alone on its line after quote marks or list markers, such as `- <x-tag />`, is an HTML block to markdown-it, so
+ *   alone on its line, or one of markdown-it's block names (`<search>`), after quote marks or list markers, such as `- <x-tag />`, is an HTML block to markdown-it, so
  *   it stays raw and counts);
  *   an `input` the sanitizer drops (`dropsInput`: any but a checkbox); or an unmatched tag: a start
  *   tag of a non-void element with no end tag of its name in nesting order, an end tag with no start tag, or an end
@@ -877,9 +884,9 @@ function standInHtml(state: EditorState): StandIn {
       // raw and the construct gets the rendered check.
       if (node.name === 'HTMLTag' && level > 0 && isOffListTag(read(node.from, node.to))) {
         const line = doc.lineAt(node.from)
-        const alone =
-          /^[\s>]*(?:(?:[-*+]|\d+[.)])\s+)*$/.test(source.slice(line.from, node.from)) &&
-          source.slice(node.to, line.to).trim() === ''
+        const startsLine = /^[\s>]*(?:(?:[-*+]|\d+[.)])\s+)*$/.test(source.slice(line.from, node.from))
+        const name = /^<\/?([A-Za-z][A-Za-z0-9-]*)/.exec(read(node.from, node.to))?.[1]?.toLowerCase() ?? ''
+        const alone = startsLine && (source.slice(node.to, line.to).trim() === '' || MARKDOWN_IT_BLOCK_NAMES.has(name))
         if (!alone) {
           html += escapedText(source.slice(at, node.to))
           at = node.to
