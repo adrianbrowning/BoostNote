@@ -91,7 +91,7 @@ describe('off-list inline tags in the prose of an HTML block widget', () => {
     const state = mounted.editor.view.state
     const sources = decorationList(buildPreviewWidgets(state)).map((range) => state.sliceDoc(range.from, range.to))
     expect(sources).toEqual(blocks)
-  }, 30_000)
+  }, 25_000)
 
   it.each([
     ['an off-list tag that starts an HTML block', '<details>\n\n<x-tag />\n\n</details>'],
@@ -145,7 +145,7 @@ describe('off-list inline tags in the prose of an HTML block widget', () => {
     ],
     [
       'many tags after a quote mark on a continuation line',
-      (size: number) => `text\n    > ${'<x-tag /> '.repeat(size)}`,
+      (size: number) => `text\n${' '.repeat(size * 4)}> ${'<x-tag /> '.repeat(size)}`,
     ],
   ])(
     'builds widgets for %s on a paragraph continuation line in linear time',
@@ -159,6 +159,6 @@ describe('off-list inline tags in the prose of an HTML block widget', () => {
       )
       expect(ratio).toBeLessThan(8)
     },
-    30_000,
+    25_000,
   )
 })
