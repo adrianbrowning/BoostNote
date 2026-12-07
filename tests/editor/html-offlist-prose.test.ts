@@ -136,4 +136,29 @@ describe('off-list inline tags in the prose of an HTML block widget', () => {
     expect(counts).toEqual({ 1000: 1, 4000: 1 })
     expect(ratio).toBeLessThan(8)
   })
+
+  it.each([
+    ['a long whitespace run before one tag', (size: number) => `text\n${' '.repeat(size * 4)}> <x-tag />`],
+    [
+      'a long whitespace run before a text mark and a tag',
+      (size: number) => `text\n${' '.repeat(size * 4)}x <x-tag />`,
+    ],
+    [
+      'many tags after a quote mark on a continuation line',
+      (size: number) => `text\n    > ${'<x-tag /> '.repeat(size)}`,
+    ],
+  ])(
+    'builds widgets for %s on a paragraph continuation line in linear time',
+    (_name, body) => {
+      const ratio = growthRatio(
+        (size) => markdownState(`${details('a', body(size))}\n\nafter‸`).update({}).state,
+        (state) => {
+          decorationList(buildPreviewWidgets(state))
+        },
+        500,
+      )
+      expect(ratio).toBeLessThan(8)
+    },
+    30_000,
+  )
 })

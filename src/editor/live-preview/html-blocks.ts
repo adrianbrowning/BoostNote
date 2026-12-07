@@ -172,7 +172,8 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  *   `<x-tag />`, is no such tag: the widget writes it as escaped text, `isOffListTag`, and the stand-in as text; one
  *   alone on the first line of a paragraph, or one of markdown-it's block names (`<search>`) at an indent under four
  *   columns, after quote marks or list markers, such as `- <x-tag />`, is an HTML block to markdown-it, so
- *   it stays raw and counts; on a later line of a paragraph a tag alone is inline HTML);
+ *   it stays raw and counts; on a later line of a paragraph a tag alone that is not one of markdown-it's block names
+ *   is inline HTML);
  *   an `input` the sanitizer drops (`dropsInput`: any but a checkbox); or an unmatched tag: a start
  *   tag of a non-void element with no end tag of its name in nesting order, an end tag with no start tag, or an end
  *   tag of a void element. Every such piece of markup and tag the scan reads in it counts (the stand-in `<block>`
@@ -796,6 +797,7 @@ function standInHtml(state: EditorState): StandIn {
    * (`selfClosingRunEnd`), or -1 for none: a top-level block that starts up to there may be HTML to markdown-it.
    */
   let runEnd = -1
+  let offListLine = -1
   /** Images entered and not yet left: markdown-it writes an image's label as its `alt` text, HTML and all. */
   let imageDepth = 0
   const read = (from: number, to: number) => source.slice(from, to)
@@ -885,11 +887,14 @@ function standInHtml(state: EditorState): StandIn {
       // raw and the construct gets the rendered check.
       if (node.name === 'HTMLTag' && level > 0 && isOffListTag(read(node.from, node.to))) {
         const line = doc.lineAt(node.from)
-        const startsLine = /^[\s>]*(?:(?:[-*+]|\d+[.)])\s+)*$/.test(source.slice(line.from, node.from))
+        // A later tag on a line already handled has an earlier tag's `<` in its prefix, so it never starts the line.
+        const startsLine =
+          line.from !== offListLine && /^[\s>]*(?:(?:[-*+]|\d+[.)])\s+)*$/.test(source.slice(line.from, node.from))
+        offListLine = line.from
         const name = /^<\/?([A-Za-z][A-Za-z0-9-]*)/.exec(read(node.from, node.to))?.[1]?.toLowerCase() ?? ''
-        // markdown-it starts a type 7 block (a tag alone on its line) only where no paragraph runs, and a type 6 block
-        // (a block name) with an indent under four columns; on a paragraph's later line neither starts, so the tag is
-        // inline HTML.
+        // markdown-it's type 7 block (any tag alone on its line) cannot interrupt a paragraph, so on a paragraph's
+        // later line such a tag is inline HTML. Its type 6 block (a block name) can interrupt one, so a block name at
+        // an indent under four columns still starts an HTML block there.
         const paragraph = node.node.parent
         const continuation = startsLine && paragraph?.name === 'Paragraph' && paragraph.from < node.from
         // Inside a list item the indent counts from the item's content column (after its marker and spaces).
@@ -904,8 +909,15 @@ function standInHtml(state: EditorState): StandIn {
           const content = mark ? mark.to - markLine.from + 1 : 0
           deep = /^[ \t]*$/.test(prefix) && (prefix.includes('\t') || prefix.length - content >= 4)
         } else if (continuation) {
-          const indent = /[ \t]*$/.exec(prefix)?.[0] ?? ''
-          deep = indent.includes('\t') || indent.length >= 4
+          let count = 0
+          let sawTab = false
+          for (let i = prefix.length - 1; i >= 0; i--) {
+            const ch = prefix.charCodeAt(i)
+            if (ch === 9) sawTab = true
+            else if (ch !== 32) break
+            count++
+          }
+          deep = sawTab || count >= 4
         }
         const alone =
           startsLine &&
