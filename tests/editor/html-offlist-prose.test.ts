@@ -1,0 +1,112 @@
+// @vitest-environment happy-dom
+import { forceParsing } from '@codemirror/language'
+import { afterEach, describe, expect, it } from 'vitest'
+
+import type { LivePreviewEditor } from '../../src/editor/index.ts'
+import { buildPreviewWidgets } from '../../src/editor/live-preview/blocks.ts'
+import { decorationList, growthRatio, markdownState, mountEditor, widgets } from './helpers.ts'
+
+const details = (summary: string, body: string) => `<details>\n<summary>${summary}</summary>\n\n${body}\n\n</details>`
+const SIMPLE = details('a', 'A prose line with <x-tag /> in it.')
+
+describe('off-list inline tags in the prose of an HTML block widget', () => {
+  let editor: LivePreviewEditor | undefined
+  afterEach(() => {
+    editor?.destroy()
+    editor = undefined
+  })
+
+  it('renders a details whose prose holds <x-tag /> as a widget', () => {
+    const found = widgets(`Intro\n\n${SIMPLE}\n\nafter‸`)
+    expect(found).toHaveLength(1)
+    expect(found[0]).toMatchObject({ block: true, text: SIMPLE })
+  })
+
+  it.each([
+    ['a paragraph', 'Text <x-tag>placeholder</x-tag> more.'],
+    ['a list item', '- item <x-tag /> here'],
+    ['a table cell', '| h |\n| - |\n| <x-tag /> |'],
+    ['a closing tag alone', 'Text </x-tag> more.'],
+  ])('renders a details whose %s holds an off-list tag', (_name, body) => {
+    expect(widgets(`${details('a', body)}\n\nafter‸`)).toHaveLength(1)
+  })
+
+  it('shows the tag as a text node and creates no element of that name', () => {
+    const mounted = mountEditor(`${SIMPLE}\n\nafter`)
+    editor = mounted.editor
+    const block = mounted.parent.querySelector('.cm-lp-html-block')
+    expect(block?.textContent).toContain('A prose line with <x-tag /> in it.')
+    expect(block?.querySelector('x-tag')).toBeNull()
+    const walker = document.createTreeWalker(block as Node, NodeFilter.SHOW_TEXT)
+    const texts: string[] = []
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) texts.push(node.textContent ?? '')
+    expect(texts.join('')).toContain('<x-tag />')
+  })
+
+  it('renders an outer details and the inner one that hold an off-list tag', () => {
+    const inner = details('inner', 'Inner <x-tag /> prose.')
+    const outer = `<details>\n<summary>outer</summary>\n\n${inner}\n\n</details>`
+    const mounted = mountEditor(`${outer}\n\nafter`)
+    editor = mounted.editor
+    expect(mounted.parent.querySelectorAll('.cm-lp-html-block')).toHaveLength(1)
+    expect(mounted.parent.querySelectorAll('.cm-lp-html-block details')).toHaveLength(2)
+    expect(mounted.parent.querySelector('.cm-lp-html-block')?.textContent).toContain('Inner <x-tag /> prose.')
+  })
+
+  it('leaves no details as source in a note of about 90000 characters', () => {
+    const blocks = Array.from({ length: 600 }, (_, i) =>
+      details(
+        `s${i}`,
+        i === 100 || i === 400
+          ? `Prose with <x-tag /> number ${i} and filler text here.`
+          : `Plain ${i} ${'x'.repeat(100)}`,
+      ),
+    )
+    const doc = blocks.join('\n\n')
+    expect(doc.length).toBeGreaterThan(80_000)
+    const mounted = mountEditor(doc)
+    editor = mounted.editor
+    forceParsing(mounted.editor.view, mounted.editor.view.state.doc.length, 1e9)
+    const state = mounted.editor.view.state
+    const sources = decorationList(buildPreviewWidgets(state)).map((range) => state.sliceDoc(range.from, range.to))
+    expect(sources).toEqual(blocks)
+  }, 30_000)
+
+  it.each([
+    ['an off-list tag that starts an HTML block', '<details>\n\n<x-tag />\n\n</details>'],
+    ['a comment', details('a', 'Text <!-- note --> more')],
+    ['a stray allow-listed tag', details('a', 'Text </b> and <x-tag /> more')],
+    ['a misnested allow-listed tag', details('a', '<b>one <i>two</b> three</i> <x-tag />')],
+    ['an unmatched allow-listed tag', details('a', 'Text <b>bold and <x-tag /> more')],
+    ['an open attribute value', details('a', '<a title="x <x-tag />\n\nmore">y</a>')],
+  ])('keeps %s as source', (_name, block) => {
+    expect(widgets(`${block}\n\nafter‸`)).toEqual([])
+  })
+
+  it('leaves a tag in a code span or fenced code as code text', () => {
+    const doc = details('a', 'Use `<x-tag />` here.\n\n```\n<x-tag />\n```')
+    const mounted = mountEditor(`${doc}\n\nafter`)
+    editor = mounted.editor
+    const block = mounted.parent.querySelector('.cm-lp-html-block')
+    expect(block?.querySelector('code')?.textContent).toBe('<x-tag />')
+    expect(block?.querySelector('pre code')?.textContent).toBe('<x-tag />\n')
+  })
+
+  it('builds widgets for a section with many off-list tags in linear time', () => {
+    const counts: Record<number, number> = {}
+    const ratio = growthRatio(
+      (size) => ({
+        state: markdownState(`${details('a', 'Prose <x-tag /> and <y-tag>z</y-tag>. '.repeat(size))}\n\nafter‸`).update(
+          {},
+        ).state,
+        size,
+      }),
+      ({ size, state }) => {
+        counts[size] = decorationList(buildPreviewWidgets(state)).length
+      },
+      1000,
+    )
+    expect(counts).toEqual({ 1000: 1, 4000: 1 })
+    expect(ratio).toBeLessThan(8)
+  })
+})

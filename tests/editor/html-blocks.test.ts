@@ -119,7 +119,7 @@ describe('HTML block widgets', () => {
     '<div>\n\n<b><i>x</b></i>\n\n</div>',
     '<div><script>x</script></div>',
     '<div>\n\n<style>p{}</style>\n\n</div>',
-    '<div>\n\nPress <blink>K</blink>\n\n</div>',
+    '<div>\n\n<blink>\nK\n</blink>\n\n</div>',
   ])('keeps a construct holding an unmatched or disallowed tag as source: %j', (block) => {
     expect(widgets(`${block}\n\nafter‸`)).toEqual([])
   })
@@ -234,7 +234,7 @@ describe('HTML block widgets', () => {
     '<details>\n<summary>S</summary>\n\nbody </span>\n\n</details>',
     '<details>\n<summary>S</summary>\n\n<b><i>x</b></i>\n\n</details>',
     '<details>\n<summary>S</summary>\n\n<script>x</script>\n\n</details>',
-    '<details>\n<summary>S</summary>\n\nPress <blink>K</blink>\n\n</details>',
+    '<details>\n<summary>S</summary>\n\n<blink>\nK\n</blink>\n\n</details>',
     '<details>\n<summary>S</summary>\n<input type="text">\n</details>',
     '<details>\n<summary>S</summary>\n<b title="x\n\nsecret\n\nhttps://e.com <!-- hidden -->\n\n[l](u)\n\n</b></details>',
   ])('keeps a details construct holding markup the widget would drop as source, as for a div: %j', (details) => {

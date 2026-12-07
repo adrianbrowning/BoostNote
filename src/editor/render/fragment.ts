@@ -1,5 +1,6 @@
 import type { Env, MarkdownIt, Token } from 'markdown-it'
 
+import { HTML_POLICY } from '../../shared/html-policy.ts'
 import { codeBlockHtml, createMarkdownIt, escapeHtml, fenceLanguage, mathBlockHtml } from '../../shared/markdown-it.ts'
 import { renderMath } from './math.ts'
 import { sanitizeHtmlFragment } from './sanitize.ts'
@@ -33,6 +34,8 @@ interface FragmentEnv extends Env {
   nonce: string
   /** Wraps the HTML of each `html_block` and `html_inline` token in note HTML marks (`fragmentHtml`). */
   marks?: boolean
+  /** Writes an `html_inline` tag off the allow-list as escaped text (block renders; not `inline` renders). */
+  offListText?: boolean
 }
 
 /**
@@ -48,10 +51,30 @@ function randomNonce(): string {
   return [...crypto.getRandomValues(new Uint8Array(6))].map((b) => b.toString(16).padStart(2, '0')).join('')
 }
 
-/** An `html_block` or `html_inline` token's HTML as markdown-it writes it, marked when `env` asks for it. */
+/** The tag name of an HTML tag as markdown-it reads one (`<name`, `</name`), or undefined for text, comments and the like. */
+const TAG_NAME = /^<\/?([A-Za-z][A-Za-z0-9-]*)/
+
+/** The allow-listed tag names (`HTML_POLICY.allowedTags`). */
+const ALLOWED = new Set(HTML_POLICY.allowedTags)
+
+/**
+ * Whether `tag`, the text of an `html_inline` token, is a start or end tag of an element off the allow-list
+ * (`<x-tag />`, `</x-tag>`). In a block widget's prose such a tag renders as its own escaped text, never as markup.
+ */
+export function isOffListTag(tag: string): boolean {
+  const name = TAG_NAME.exec(tag)?.[1]
+  return name !== undefined && !ALLOWED.has(name.toLowerCase())
+}
+
+/**
+ * An `html_block` or `html_inline` token's HTML as markdown-it writes it, marked when `env` asks for it. With
+ * `env.offListText`, an `html_inline` tag off the allow-list is written as escaped text and left unmarked.
+ */
 function noteHtml(tokens: Token[], index: number, _options: unknown, env?: Env): string {
-  const content = tokens[index]?.content ?? ''
+  const token = tokens[index]
+  const content = token?.content ?? ''
   const fragmentEnv = env as FragmentEnv | undefined
+  if (fragmentEnv?.offListText && token?.type === 'html_inline' && isOffListTag(content)) return escapeHtml(content)
   if (!fragmentEnv?.marks) return content
   return `${NOTE_HTML_START}${fragmentEnv.nonce}${content}${NOTE_HTML_END}${fragmentEnv.nonce}`
 }
@@ -172,9 +195,9 @@ function markdownHtml(
   const md = options.linkify === false ? unlinkified : linkified
   // In inline mode only the inline token renders: the footnote plugin appends a footnotes section after it for an
   // inline footnote (`^[…]`), which would show inside the line.
-  return options.inline
-    ? md.renderer.render(md.parseInline(source, env).slice(0, 1), md.options, env)
-    : md.render(source, env)
+  if (options.inline) return md.renderer.render(md.parseInline(source, env).slice(0, 1), md.options, env)
+  env.offListText = true
+  return md.render(source, env)
 }
 
 /** The definitions of a note that markdown-it reads in every block of it: link references and footnotes. */
