@@ -51,8 +51,8 @@ function randomNonce(): string {
   return [...crypto.getRandomValues(new Uint8Array(6))].map((b) => b.toString(16).padStart(2, '0')).join('')
 }
 
-/** The tag name of an HTML tag as markdown-it reads one (`<name`, `</name`), or undefined for text, comments and the like. */
-const TAG_NAME = /^<\/?([A-Za-z][A-Za-z0-9-]*)/
+/** The tag name of an HTML tag as markdown-it reads one (`<name` then a space, `/` or `>`), else no match: `<a_b …>` is text. */
+const TAG_NAME = /^<\/?([A-Za-z][A-Za-z0-9-]*)(?=[\s/>])/
 
 /** The allow-listed tag names (`HTML_POLICY.allowedTags`). */
 const ALLOWED = new Set(HTML_POLICY.allowedTags)

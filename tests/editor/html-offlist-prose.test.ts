@@ -78,6 +78,7 @@ describe('off-list inline tags in the prose of an HTML block widget', () => {
     ['a stray allow-listed tag', details('a', 'Text </b> and <x-tag /> more')],
     ['a misnested allow-listed tag', details('a', '<b>one <i>two</b> three</i> <x-tag />')],
     ['an unmatched allow-listed tag', details('a', 'Text <b>bold and <x-tag /> more')],
+    ['an underscore name whose attribute value holds a tag', details('a', 'Text <foo_bar title="<b>"> more')],
     ['an open attribute value', details('a', '<a title="x <x-tag />\n\nmore">y</a>')],
   ])('keeps %s as source', (_name, block) => {
     expect(widgets(`${block}\n\nafter‸`)).toEqual([])
