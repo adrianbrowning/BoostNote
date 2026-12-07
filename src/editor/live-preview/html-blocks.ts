@@ -162,7 +162,9 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  *   `<!…>`, a CDATA section `<![CDATA[…]]>`, `</` before a character other than a letter or `>`), `</>` or a tag that
  *   the text ends inside (or that a later HTML block cuts); a tag off the allow-list (`<script>`, `<style>`,
  *   `<blink>`) that starts an HTML block (an off-list tag that markdown-it reads as inline HTML in prose, such as
- *   `<x-tag />`, is no such tag: the widget writes it as escaped text, `isOffListTag`, and the stand-in as text);
+ *   `<x-tag />`, is no such tag: the widget writes it as escaped text, `isOffListTag`, and the stand-in as text; one
+ *   alone on its line after quote marks or list markers, such as `- <x-tag />`, is an HTML block to markdown-it, so
+ *   it stays raw and counts);
  *   an `input` the sanitizer drops (`dropsInput`: any but a checkbox); or an unmatched tag: a start
  *   tag of a non-void element with no end tag of its name in nesting order, an end tag with no start tag, or an end
  *   tag of a void element. Every such piece of markup and tag the scan reads in it counts (the stand-in `<block>`
@@ -870,11 +872,20 @@ function standInHtml(state: EditorState): StandIn {
         text(node.to)
         return false
       }
-      // An off-list tag in prose is text in the widget (`offListText`): written as escaped text, no markup.
+      // An off-list tag in prose is text in the widget (`offListText`): written as escaped text, no markup. One alone
+      // on its line (after quote marks or list markers) is an HTML block to markdown-it, not inline HTML, so it stays
+      // raw and the construct gets the rendered check.
       if (node.name === 'HTMLTag' && level > 0 && isOffListTag(read(node.from, node.to))) {
-        html += escapedText(source.slice(at, node.to))
-        at = node.to
-        return false
+        const line = doc.lineAt(node.from)
+        const alone =
+          /^[\s>]*(?:(?:[-*+]|\d+[.)])\s+)*$/.test(source.slice(line.from, node.from)) &&
+          source.slice(node.to, line.to).trim() === ''
+        if (!alone) {
+          html += escapedText(source.slice(at, node.to))
+          at = node.to
+          return false
+        }
+        textMarkup.push(html.length)
       }
       if (htmlParagraph || HTML_NODES[node.name]) {
         html += source.slice(node.from, node.to)

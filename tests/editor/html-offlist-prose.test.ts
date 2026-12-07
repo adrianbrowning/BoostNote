@@ -80,6 +80,9 @@ describe('off-list inline tags in the prose of an HTML block widget', () => {
     ['an unmatched allow-listed tag', details('a', 'Text <b>bold and <x-tag /> more')],
     ['an underscore name whose attribute value holds a tag', details('a', 'Text <foo_bar title="<b>"> more')],
     ['an open attribute value', details('a', '<a title="x <x-tag />\n\nmore">y</a>')],
+    ['an off-list tag alone in a list item', details('a', '- <x-tag />')],
+    ['an off-list tag alone in an ordered list item', details('a', '1. <x-tag />')],
+    ['an off-list tag alone in a quote line', details('a', '> <x-tag />')],
   ])('keeps %s as source', (_name, block) => {
     expect(widgets(`${block}\n\nafter‸`)).toEqual([])
   })
