@@ -1,6 +1,6 @@
 import { syntaxTree } from '@codemirror/language'
 import type { EditorState } from '@codemirror/state'
-import type { SyntaxNodeRef } from '@lezer/common'
+import type { SyntaxNode, SyntaxNodeRef } from '@lezer/common'
 import { decodeHTMLAttribute } from 'entities'
 
 import { HTML_POLICY } from '../../shared/html-policy.ts'
@@ -170,8 +170,9 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  *   the text ends inside (or that a later HTML block cuts); a tag off the allow-list (`<script>`, `<style>`,
  *   `<blink>`) that starts an HTML block (an off-list tag that markdown-it reads as inline HTML in prose, such as
  *   `<x-tag />`, is no such tag: the widget writes it as escaped text, `isOffListTag`, and the stand-in as text; one
- *   alone on its line, or one of markdown-it's block names (`<search>`), after quote marks or list markers, such as `- <x-tag />`, is an HTML block to markdown-it, so
- *   it stays raw and counts);
+ *   alone on the first line of a paragraph, or one of markdown-it's block names (`<search>`) at an indent under four
+ *   columns, after quote marks or list markers, such as `- <x-tag />`, is an HTML block to markdown-it, so
+ *   it stays raw and counts; on a later line of a paragraph a tag alone is inline HTML);
  *   an `input` the sanitizer drops (`dropsInput`: any but a checkbox); or an unmatched tag: a start
  *   tag of a non-void element with no end tag of its name in nesting order, an end tag with no start tag, or an end
  *   tag of a void element. Every such piece of markup and tag the scan reads in it counts (the stand-in `<block>`
@@ -886,7 +887,20 @@ function standInHtml(state: EditorState): StandIn {
         const line = doc.lineAt(node.from)
         const startsLine = /^[\s>]*(?:(?:[-*+]|\d+[.)])\s+)*$/.test(source.slice(line.from, node.from))
         const name = /^<\/?([A-Za-z][A-Za-z0-9-]*)/.exec(read(node.from, node.to))?.[1]?.toLowerCase() ?? ''
-        const alone = startsLine && (source.slice(node.to, line.to).trim() === '' || MARKDOWN_IT_BLOCK_NAMES.has(name))
+        // markdown-it starts a type 7 block (a tag alone on its line) only where no paragraph runs, and a type 6 block
+        // (a block name) with an indent under four columns; on a paragraph's later line neither starts, so the tag is
+        // inline HTML. The indent counts only outside a list item, where its columns are relative to the item.
+        const paragraph = node.node.parent
+        const continuation = startsLine && paragraph?.name === 'Paragraph' && paragraph.from < node.from
+        let inList = false
+        if (continuation)
+          for (let up: SyntaxNode | null = paragraph; up; up = up.parent) if (up.name === 'ListItem') inList = true
+        const indent = continuation ? (/[ \t]*$/.exec(source.slice(line.from, node.from))?.[0] ?? '') : ''
+        const deep = continuation && !inList && (indent.includes('\t') || indent.length >= 4)
+        const alone =
+          startsLine &&
+          !deep &&
+          (MARKDOWN_IT_BLOCK_NAMES.has(name) || (!continuation && source.slice(node.to, line.to).trim() === ''))
         if (!alone) {
           html += escapedText(source.slice(at, node.to))
           at = node.to

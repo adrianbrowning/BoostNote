@@ -30,6 +30,22 @@ describe('off-list inline tags in the prose of an HTML block widget', () => {
   ])('renders a details whose %s holds an off-list tag', (_name, body) => {
     expect(widgets(`${details('a', body)}\n\nafter‸`)).toHaveLength(1)
   })
+  it.each([
+    ['a paragraph continuation line', 'Text\n<x-tag />\nmore'],
+    ['a closing tag on a continuation line', 'Text\n</x-tag>'],
+    ['a list item continuation line', '- item\n  <x-tag />'],
+    ['a quote continuation line', '> a\n> <x-tag />'],
+    ['a lazy quote continuation line', '> a\n<x-tag />'],
+    ['an indented continuation line', 'Text\n    <x-tag />'],
+    ['a block-name tag indented four columns after a paragraph line', 'Text\n    <search />'],
+    ['a block-name tag after a tab after a paragraph line', 'Text\n\t<search />'],
+  ])('renders a details whose %s holds an off-list tag alone', (_name, body) => {
+    expect(widgets(`${details('a', body)}\n\nafter‸`)).toHaveLength(1)
+  })
+
+  it('keeps a block-name tag indented under four columns after a paragraph line as source', () => {
+    expect(widgets(`${details('a', 'Text\n   <search />')}\n\nafter‸`)).toEqual([])
+  })
 
   it('shows the tag as a text node and creates no element of that name', () => {
     const mounted = mountEditor(`${SIMPLE}\n\nafter`)
