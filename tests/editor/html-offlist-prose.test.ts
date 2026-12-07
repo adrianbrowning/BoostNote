@@ -38,9 +38,14 @@ describe('off-list inline tags in the prose of an HTML block widget', () => {
     ['a lazy quote continuation line', '> a\n<x-tag />'],
     ['an indented continuation line', 'Text\n    <x-tag />'],
     ['a block-name tag indented four columns after a paragraph line', 'Text\n    <search />'],
+    ['a block-name tag indented four columns past a list item content', '- item\n      <search />'],
     ['a block-name tag after a tab after a paragraph line', 'Text\n\t<search />'],
   ])('renders a details whose %s holds an off-list tag alone', (_name, body) => {
     expect(widgets(`${details('a', body)}\n\nafter‸`)).toHaveLength(1)
+  })
+
+  it('keeps a block-name tag indented under four columns past a list item content as source', () => {
+    expect(widgets(`${details('a', '- item\n     <search />')}\n\nafter‸`)).toEqual([])
   })
 
   it('keeps a block-name tag indented under four columns after a paragraph line as source', () => {

@@ -889,14 +889,24 @@ function standInHtml(state: EditorState): StandIn {
         const name = /^<\/?([A-Za-z][A-Za-z0-9-]*)/.exec(read(node.from, node.to))?.[1]?.toLowerCase() ?? ''
         // markdown-it starts a type 7 block (a tag alone on its line) only where no paragraph runs, and a type 6 block
         // (a block name) with an indent under four columns; on a paragraph's later line neither starts, so the tag is
-        // inline HTML. The indent counts only outside a list item, where its columns are relative to the item.
+        // inline HTML.
         const paragraph = node.node.parent
         const continuation = startsLine && paragraph?.name === 'Paragraph' && paragraph.from < node.from
-        let inList = false
+        // Inside a list item the indent counts from the item's content column (after its marker and spaces).
+        let item: SyntaxNode | null = null
         if (continuation)
-          for (let up: SyntaxNode | null = paragraph; up; up = up.parent) if (up.name === 'ListItem') inList = true
-        const indent = continuation ? (/[ \t]*$/.exec(source.slice(line.from, node.from))?.[0] ?? '') : ''
-        const deep = continuation && !inList && (indent.includes('\t') || indent.length >= 4)
+          for (let up: SyntaxNode | null = paragraph; up && !item; up = up.parent) if (up.name === 'ListItem') item = up
+        const prefix = continuation ? source.slice(line.from, node.from) : ''
+        let deep = false
+        if (continuation && item) {
+          const mark = item.firstChild
+          const markLine = doc.lineAt(item.from)
+          const content = mark ? mark.to - markLine.from + 1 : 0
+          deep = /^[ \t]*$/.test(prefix) && (prefix.includes('\t') || prefix.length - content >= 4)
+        } else if (continuation) {
+          const indent = /[ \t]*$/.exec(prefix)?.[0] ?? ''
+          deep = indent.includes('\t') || indent.length >= 4
+        }
         const alone =
           startsLine &&
           !deep &&
