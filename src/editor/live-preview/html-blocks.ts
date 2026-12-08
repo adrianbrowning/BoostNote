@@ -4,7 +4,13 @@ import type { SyntaxNodeRef } from '@lezer/common'
 import { decodeHTMLAttribute } from 'entities'
 
 import { HTML_POLICY } from '../../shared/html-policy.ts'
-import { definitionTarget, type FragmentHtml, fragmentHtml, normalizeReference } from '../render/fragment.ts'
+import {
+  definitionTarget,
+  type FragmentHtml,
+  fragmentHtml,
+  isOffListTag,
+  normalizeReference,
+} from '../render/fragment.ts'
 import { keepsInput } from '../render/sanitize.ts'
 import {
   noteDefinitions,
@@ -23,6 +29,13 @@ import { selectionTouches } from './selection.ts'
  * match an inherited property such as `constructor`.
  */
 const RAW_TEXT = new Set(['style', 'textarea', 'title', 'xmp', 'iframe', 'noembed', 'noframes'])
+
+/** The tag names that start an HTML block of markdown-it's type 6 (its `html_blocks` list), at the start of a line. */
+const MARKDOWN_IT_BLOCK_NAMES: ReadonlySet<string> = new Set(
+  'address article aside base basefont blockquote body caption center col colgroup dd details dialog dir div dl dt fieldset figcaption figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header hr html iframe legend li link main menu menuitem nav noframes ol optgroup option p param search section summary table tbody td tfoot th thead title tr track ul'.split(
+    ' ',
+  ),
+)
 
 /** Block and inline nodes that markdown-it writes into its HTML as their source text. */
 const HTML_NODES: Record<string, true> = {
@@ -125,7 +138,8 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  *   later start tag and character after it) or that starts with a comment or an end tag opens no construct, and
  *   HTML in a blockquote or list item is no top-level block.
  * - **Stand-in HTML.** The scan reads one text standing in for markdown-it's HTML: HTML blocks and inline HTML
- *   as written, `<block>`…`</block>` around every other block (a name off the allow-list: it ends a tag left
+ *   as written (an inline tag off the allow-list that markdown-it reads as `html_inline`, `isOffListTag`, is written as
+ *   escaped text, so it is no tag to the scan), `<block>`…`</block>` around every other block (a name off the allow-list: it ends a tag left
  *   open as markdown-it's block tags do, but is no element of the note), `"">` at the start of markup that
  *   markdown-it writes with a quoted attribute (`QUOTED_MARKUP`), nothing for a link reference definition (a
  *   top-level one is still a block of its own, so what it adds to the checks below counts only for a construct
@@ -155,7 +169,14 @@ export const revealedConstructs: (state: EditorState) => readonly HtmlConstruct[
  *   with its text: an HTML comment (`<!-- -->`), a bogus comment (a processing instruction `<?…>`, a declaration
  *   `<!…>`, a CDATA section `<![CDATA[…]]>`, `</` before a character other than a letter or `>`), `</>` or a tag that
  *   the text ends inside (or that a later HTML block cuts); a tag off the allow-list (`<script>`, `<style>`,
- *   `<blink>`); an `input` the sanitizer drops (`dropsInput`: any but a checkbox); or an unmatched tag: a start
+ *   `<blink>`) written in the lines of an HTML block, wherever it sits on the line (`<div><script>x</script></div>`).
+ *   An off-list tag that markdown-it reads as inline HTML in the text of a paragraph, heading, list item or table
+ *   cell, outside code, such as `<x-tag />`, is no such tag: the widget writes it as escaped text (`isOffListTag`) and
+ *   the stand-in as text. One alone on the first line of a paragraph, or a block name (`<search>`) there, after quote
+ *   marks or list markers (`- <x-tag />`), is an HTML block to markdown-it, so it stays raw and counts. One that
+ *   starts a later line is written as text but marked, so the rendered markdown-it check keeps the construct source
+ *   when markdown-it made an HTML block there (a tab or wide indent, a block name, a new ordered list);
+ *   an `input` the sanitizer drops (`dropsInput`: any but a checkbox); or an unmatched tag: a start
  *   tag of a non-void element with no end tag of its name in nesting order, an end tag with no start tag, or an end
  *   tag of a void element. Every such piece of markup and tag the scan reads in it counts (the stand-in `<block>`
  *   tags do not), in any block and scope. The scan reads only the markup lezer reads as HTML and markdown-it writes
@@ -245,7 +266,10 @@ export const htmlConstructs: (state: EditorState) => readonly HtmlConstruct[] = 
       let check = checks.get(source) ?? lastChecks.get(source)
       if (check?.key !== used.key) {
         freshChecks++
-        check = { key: used.key, drops: dropsText(fragmentHtml(source, { definitions: used.definitions })) }
+        check = {
+          key: used.key,
+          drops: dropsText(fragmentHtml(source, { definitions: used.definitions })),
+        }
       }
       checks.set(source, check)
       if (check.drops) continue
@@ -395,7 +419,13 @@ function elementConstructs(
    * depth before their opener and, once a block closed them and opened more, the line end of the last such block;
    * `to` once a block closed them all.
    */
-  type Pending = { from: number; start: number; base: number; fallback?: number; to?: number }
+  type Pending = {
+    from: number
+    start: number
+    base: number
+    fallback?: number
+    to?: number
+  }
   const pending: Pending[] = []
   /** Entries the current block closed, most recently closed last. */
   const closed: Pending[] = []
@@ -431,7 +461,11 @@ function elementConstructs(
     for (let scope = scopes[nextScope]; scope && scope.start <= index; scope = scopes[++nextScope]) {
       popEnded(scope.start)
       const table = scope.kind === 'table'
-      stack.push({ end: scope.end, table, closes: table ? -1 : (stack.at(-1)?.closes ?? -1) })
+      stack.push({
+        end: scope.end,
+        table,
+        closes: table ? -1 : (stack.at(-1)?.closes ?? -1),
+      })
     }
     popEnded(index)
   }
@@ -526,7 +560,12 @@ function elementConstructs(
     const footnote = footnotes[firstIndex(footnotes, start, (at) => at)] ?? Number.POSITIVE_INFINITY
     const reachMarkup = footnoteMarkup[firstIndex(footnoteMarkup, from, (at) => at)] ?? Number.POSITIVE_INFINITY
     const unsureNow = unsureTag < after || markup < after || (footnote < after && reachMarkup < end)
-    constructs.push({ from, to: end, renders: matched(firstTag, endTag), unsure: unsureNow })
+    constructs.push({
+      from,
+      to: end,
+      renders: matched(firstTag, endTag),
+      unsure: unsureNow,
+    })
   }
   return constructs
 }
@@ -778,6 +817,8 @@ function standInHtml(state: EditorState): StandIn {
    * (`selfClosingRunEnd`), or -1 for none: a top-level block that starts up to there may be HTML to markdown-it.
    */
   let runEnd = -1
+  /** The line whose first off-list tag was handled, so a later tag on it is not tested again. */
+  let offListLine = -1
   /** Images entered and not yet left: markdown-it writes an image's label as its `alt` text, HTML and all. */
   let imageDepth = 0
   const read = (from: number, to: number) => source.slice(from, to)
@@ -841,7 +882,12 @@ function standInHtml(state: EditorState): StandIn {
           source.charAt(node.from) === '<' &&
           SELF_CLOSING_LINE.test(source.slice(node.from, doc.lineAt(node.from).to))
         const htmlBlock = htmlParagraph || node.name === 'HTMLBlock'
-        blocks.push({ start: html.length, htmlBlock, from: doc.lineAt(node.from).from, to: doc.lineAt(node.to).to })
+        blocks.push({
+          start: html.length,
+          htmlBlock,
+          from: doc.lineAt(node.from).from,
+          to: doc.lineAt(node.to).to,
+        })
         // markdown-it's HTML block from a self-closing tag line runs on to a blank line, through every block that
         // lezer starts there (a fence, heading, quote or list), so code there may be HTML to it: the construct gets
         // the rendered check. Only an HTML block that ends before that blank line is written raw as markdown-it reads
@@ -861,6 +907,36 @@ function standInHtml(state: EditorState): StandIn {
       if (imageDepth > 0 && HTML_NODES[node.name]) {
         text(node.to)
         return false
+      }
+      // An off-list tag in prose is text in the widget (`offListText`): written as escaped text, no markup. One alone
+      // on the first line of a paragraph (after quote marks or list markers) is an HTML block to markdown-it, not
+      // inline HTML, so it stays raw and the construct gets the rendered check. One that starts a later line may be an
+      // HTML block too (a block name, a tab or wide indent, a new ordered list): it is written as escaped text but
+      // marked in `textMarkup`, so the rendered check keeps the construct source when markdown-it made an HTML block.
+      if (node.name === 'HTMLTag' && level > 0 && isOffListTag(read(node.from, node.to))) {
+        const line = doc.lineAt(node.from)
+        // Only the first off-list tag on a line can start it (a later one has an earlier tag's `<` in its prefix).
+        // Checking offListLine first skips re-reading and re-testing the line prefix for every later tag, which keeps
+        // a line of many tags linear; do not remove it.
+        const startsLine =
+          line.from !== offListLine && /^(?:[\s>]|(?:[-*+]|\d+[.)])\s)*$/.test(source.slice(line.from, node.from))
+        offListLine = line.from
+        const name = /^<\/?([A-Za-z][A-Za-z0-9-]*)/.exec(read(node.from, node.to))?.[1]?.toLowerCase() ?? ''
+        // On the first line of a paragraph a block name, or any tag alone on its line, is an HTML block.
+        const paragraph = node.node.parent
+        const continuation = startsLine && paragraph?.name === 'Paragraph' && paragraph.from < node.from
+        const alone =
+          startsLine &&
+          !continuation &&
+          (MARKDOWN_IT_BLOCK_NAMES.has(name) || source.slice(node.to, line.to).trim() === '')
+        if (!alone) {
+          html += escapedText(source.slice(at, node.from))
+          if (startsLine) textMarkup.push(html.length)
+          html += escapedText(source.slice(node.from, node.to))
+          at = node.to
+          return false
+        }
+        textMarkup.push(html.length)
       }
       if (htmlParagraph || HTML_NODES[node.name]) {
         html += source.slice(node.from, node.to)
@@ -894,7 +970,16 @@ function standInHtml(state: EditorState): StandIn {
     },
   })
   const footnoteMarkup = footnotes.length > 0 ? footnoteReachMarkup(source) : []
-  return { source, html, blocks, scopes, wrappers, textMarkup, footnotes, footnoteMarkup }
+  return {
+    source,
+    html,
+    blocks,
+    scopes,
+    wrappers,
+    textMarkup,
+    footnotes,
+    footnoteMarkup,
+  }
 }
 
 /**
