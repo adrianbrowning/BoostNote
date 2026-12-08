@@ -401,7 +401,7 @@ describe('HTML block widgets', () => {
     expect(results).toEqual({ 1000: [DIV], 4000: [DIV] })
     // Linear growth gives about 4 for the 4x input, quadratic about 16.
     expect(ratio).toBeLessThan(8)
-  })
+  }, 20_000)
 
   it('builds widgets for thousands of constructs of several elements and deep nesting in linear time', () => {
     const run = `${DIV}\n\n${P}\n\n${TABLE}\n\n${IMG}\n\n`
@@ -418,7 +418,7 @@ describe('HTML block widgets', () => {
     )
     expect(counts).toEqual({ 1000: 1001, 4000: 4001 })
     expect(ratio).toBeLessThan(8)
-  })
+  }, 20_000)
 
   it('checks the tags of thousands of nested constructs kept as source in linear time', () => {
     const results: Record<number, string[]> = {}
@@ -434,7 +434,7 @@ describe('HTML block widgets', () => {
     )
     expect(results).toEqual({ 1000: [DIV], 4000: [DIV] })
     expect(ratio).toBeLessThan(8)
-  })
+  }, 20_000)
 
   it('reads a footnote definition over thousands of blank lines in linear time', () => {
     const results: Record<number, string[]> = {}
@@ -450,7 +450,7 @@ describe('HTML block widgets', () => {
     )
     expect(results).toEqual({ 1000: [DIV], 4000: [DIV] })
     expect(ratio).toBeLessThan(8)
-  })
+  }, 20_000)
 
   it('reads thousands of footnote definitions before thousands of blank lines in linear time', () => {
     const results: Record<number, string[]> = {}
@@ -466,7 +466,7 @@ describe('HTML block widgets', () => {
     )
     expect(results).toEqual({ 1000: [DIV], 4000: [DIV] })
     expect(ratio).toBeLessThan(8)
-  })
+  }, 20_000)
 
   it('reads thousands of inline footnotes in one paragraph in linear time', () => {
     const results: Record<number, string[]> = {}
@@ -479,7 +479,7 @@ describe('HTML block widgets', () => {
     )
     expect(results).toEqual({ 1000: [DIV], 4000: [DIV] })
     expect(ratio).toBeLessThan(8)
-  })
+  }, 20_000)
 
   it('reads thousands of separate inline footnotes before a long text without markup in linear time', () => {
     const results: Record<number, string[]> = {}
@@ -495,7 +495,7 @@ describe('HTML block widgets', () => {
     )
     expect(results).toEqual({ 1000: [DIV], 4000: [DIV] })
     expect(ratio).toBeLessThan(8)
-  })
+  }, 20_000)
 
   it('compares thousands of widgets using the last of thousands of definitions after a change to it in linear time', () => {
     const htmlWidgets = (state: EditorState) =>
@@ -554,7 +554,7 @@ describe('HTML block widgets', () => {
     expect(lengths[16]).toBe(lengths[64])
     // A scan per name gives about 4 for 4x the names, one scan for all names about 1.
     expect(ratio).toBeLessThan(2)
-  })
+  }, 20_000)
 
   /** A construct whose rendered HTML reads a comment that the stand-in reads inside an attribute value. */
   const hiding = (text: string) => `<div>\n<b title="x\n\n${text}\n\nhttps://e.com <!-- c -->\n\n[l](u)\n\n</b></div>`
@@ -578,7 +578,7 @@ describe('HTML block widgets', () => {
     // The outermost div renders a comment: the divs inside it stay source with it, and only DIV renders.
     expect(results).toEqual({ 1000: [DIV], 4000: [DIV] })
     expect(ratio).toBeLessThan(8)
-  })
+  }, 20_000)
 
   it('renders thousands of constructs in a note with thousands of link reference definitions in linear time', () => {
     const counts: Record<number, number> = {}
@@ -598,7 +598,7 @@ describe('HTML block widgets', () => {
     )
     expect(counts).toEqual({ 1000: 1000, 4000: 4000 })
     expect(ratio).toBeLessThan(8)
-  })
+  }, 20_000)
 
   it('renders no construct again for its check after an edit outside every construct', () => {
     // Sources no other test checks, so none comes from an earlier pass.

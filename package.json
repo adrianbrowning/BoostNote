@@ -67,7 +67,7 @@
     "mdurl": "^2.1.0",
     "mermaid": "^12.2.0",
     "punycode.js": "^2.3.1",
-    "remix": "3.2.0",
+    "remix": "3.4.0",
     "sanitize-html": "^2.18.1",
     "turndown": "^7.2.4",
     "turndown-plugin-gfm": "^1.0.2",

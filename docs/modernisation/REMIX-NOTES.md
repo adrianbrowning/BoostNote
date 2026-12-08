@@ -90,7 +90,9 @@ before using an API. These are the things about Remix 3 in this app that are eas
   stale only if the entry's own import graph changes during `pnpm dev` — restart in that case.
 - **Router defaults:** unmatched paths return `404 Not Found: <path>` (text); a matched path with the
   wrong method returns `405` with an `Allow` header. If an action throws, `router.fetch` rejects;
-  `protocol.ts` logs it and returns a 500.
+  `protocol.ts` logs it and returns a 500. Since Remix 3.4 the router also rejects (with the abort
+  reason) when the request's signal aborts; `protocol.ts` returns a 499 for that without logging.
+  Pass `context.request.signal` to long work that should stop when the renderer cancels.
 - **Packaging:** no asar (see `electron-builder.yml`). pnpm installs native bindings only for the host
   platform, so build each installer on its target OS/arch.
 - **Testing:** `router.fetch(new URL('/', 'http://app'))` exercises the full stack in Vitest, including

@@ -39,6 +39,8 @@ export function handleBoostProtocol(router: AppRouter): void {
     try {
       return await router.fetch(toRouterRequest(request))
     } catch (error) {
+      // The router rejects with the abort reason once the renderer cancels a request.
+      if (request.signal.aborted) return new Response(null, { status: 499 })
       console.error(`Unhandled error for ${request.method} ${request.url}`, error)
       return new Response('Internal Server Error', { status: 500 })
     }
