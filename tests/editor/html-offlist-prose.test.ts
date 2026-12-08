@@ -229,3 +229,9 @@ describe('off-list inline tags in the prose of an HTML block widget', () => {
     25_000,
   )
 })
+
+describe('off-list tag alone after a list marker then a quote mark', () => {
+  it.each(['- > <x-tag />', '> - <x-tag />', '- - <x-tag />'])('keeps %s as source', (body) => {
+    expect(widgets(`${details('a', body)}\n\nafter‸`)).toEqual([])
+  })
+})

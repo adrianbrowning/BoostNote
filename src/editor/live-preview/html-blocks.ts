@@ -919,7 +919,7 @@ function standInHtml(state: EditorState): StandIn {
         // Checking offListLine first skips re-reading and re-testing the line prefix for every later tag, which keeps
         // a line of many tags linear; do not remove it.
         const startsLine =
-          line.from !== offListLine && /^[\s>]*(?:(?:[-*+]|\d+[.)])\s+)*$/.test(source.slice(line.from, node.from))
+          line.from !== offListLine && /^(?:[\s>]|(?:[-*+]|\d+[.)])\s)*$/.test(source.slice(line.from, node.from))
         offListLine = line.from
         const name = /^<\/?([A-Za-z][A-Za-z0-9-]*)/.exec(read(node.from, node.to))?.[1]?.toLowerCase() ?? ''
         // On the first line of a paragraph a block name, or any tag alone on its line, is an HTML block.
