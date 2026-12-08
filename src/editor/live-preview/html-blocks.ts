@@ -798,6 +798,9 @@ function standInHtml(state: EditorState): StandIn {
    */
   let runEnd = -1
   let offListLine = -1
+  /** The start of the paragraph whose nearest ListItem is `itemOf`, so a paragraph's ancestors are walked once. */
+  let itemFor = -1
+  let itemOf: SyntaxNode | null = null
   /** Images entered and not yet left: markdown-it writes an image's label as its `alt` text, HTML and all. */
   let imageDepth = 0
   const read = (from: number, to: number) => source.slice(from, to)
@@ -898,9 +901,13 @@ function standInHtml(state: EditorState): StandIn {
         const paragraph = node.node.parent
         const continuation = startsLine && paragraph?.name === 'Paragraph' && paragraph.from < node.from
         // Inside a list item the indent counts from the item's content column (after its marker and spaces).
-        let item: SyntaxNode | null = null
-        if (continuation)
-          for (let up: SyntaxNode | null = paragraph; up && !item; up = up.parent) if (up.name === 'ListItem') item = up
+        if (continuation && paragraph.from !== itemFor) {
+          itemFor = paragraph.from
+          itemOf = null
+          for (let up: SyntaxNode | null = paragraph; up && !itemOf; up = up.parent)
+            if (up.name === 'ListItem') itemOf = up
+        }
+        const item = continuation ? itemOf : null
         const prefix = continuation ? source.slice(line.from, node.from) : ''
         let deep = false
         if (continuation && item) {

@@ -161,4 +161,25 @@ describe('off-list inline tags in the prose of an HTML block widget', () => {
     },
     25_000,
   )
+
+  it.each([
+    ['a nested quote', '> '],
+    ['a nested list item', '- '],
+  ])(
+    'builds widgets for many lazy continuation lines of %s with off-list tags in linear time',
+    (_name, marker) => {
+      const ratio = growthRatio(
+        (size) =>
+          markdownState(
+            `${details('a', `${marker.repeat(size)}text\n${'<x-tag /> more\n'.repeat(size)}`)}\n\nafter‸`,
+          ).update({}).state,
+        (state) => {
+          decorationList(buildPreviewWidgets(state))
+        },
+        500,
+      )
+      expect(ratio).toBeLessThan(8)
+    },
+    25_000,
+  )
 })
