@@ -57,3 +57,9 @@ Rules a reviewer checks on a diff. Mechanical rules live in Biome, `tsc` and the
 - **Docs move in the same diff.** A diff that changes `package.json` engines or a framework version,
   the router middleware chain, or a CSP policy also updates `readme.md` / `contributing.md` and the
   matching lines of `docs/modernisation/PLAN.md` and `docs/modernisation/REMIX-NOTES.md`.
+
+## Review
+
+- **Match markdown-it by its output.** When the live preview must match markdown-it, decide with
+  markdown-it's rendered output, not a hand copy of its rules. A copied list (tags, block starters,
+  and so on) needs a test that compares it with markdown-it.

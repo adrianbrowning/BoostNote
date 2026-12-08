@@ -11,6 +11,10 @@ import { buildMarkerDecorations } from '../../src/editor/live-preview/markers.ts
 /**
  * A markdown state. In `doc`, `‸` marks the cursor and `«…»` a selection (default: cursor at the end).
  * Pipes are table syntax, so they can't be the marker.
+ *
+ * Large docs: this parses with `ensureSyntaxTree` and a 5000 ms budget, so a large doc is only partly parsed.
+ * A test with a large doc must use `mountEditor` plus `forceParsing` (example: the large-note test in
+ * `tests/editor/html-offlist-prose.test.ts`).
  */
 export function markdownState(docWithCursor: string, extensions: Extension = []): EditorState {
   const anchor = docWithCursor.search(/[‸«]/)
@@ -31,7 +35,9 @@ export function hidden(doc: string): string[] {
   return hiddenTexts(state, buildMarkerDecorations(state))
 }
 
-/** The widgets `buildPreviewWidgets` builds for `doc` (see `markdownState`): each widget, block or not, and its source. */
+/** The widgets `buildPreviewWidgets` builds for `doc` (see `markdownState`): each widget, block or not, and its source.
+ * Like `markdownState` it parses only part of a large doc (`ensureSyntaxTree`, 5000 ms budget); large-doc tests
+ * must use `mountEditor` plus `forceParsing`. */
 export function widgets(doc: string, extensions: Extension = []): { widget: unknown; block: boolean; text: string }[] {
   const state = markdownState(doc, extensions)
   return decorationList(buildPreviewWidgets(state)).map((range) => ({
