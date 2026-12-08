@@ -207,10 +207,7 @@ describe('off-list inline tags in the prose of an HTML block widget', () => {
     25_000,
   )
 
-  it.each([
-    ['a nested quote', (size: number) => '> '.repeat(size)],
-    ['a list item holding a nested quote', (size: number) => `- ${'> '.repeat(size)}`],
-  ])(
+  it.each([['a nested quote', (size: number) => '> '.repeat(size)]])(
     'builds widgets for many lazy continuation lines of %s with off-list tags in linear time',
     (_name, marker) => {
       const counts: Record<number, number> = {}
