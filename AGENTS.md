@@ -20,3 +20,4 @@
   NFD-twin case that needs case-sensitive, normalization-insensitive APFS. See `scripts/test-linux.sh` and
   `scripts/test-case-sensitive.sh`.
 - New linear-time (growth) tests must use `growthRatio` from `tests/editor/helpers.ts` (best of 7 runs; 3 runs failed on ubuntu CI) and set an explicit timeout under 30 s.
+- Large docs in editor tests: `markdownState` and `widgets` parse only part of a large doc; use `mountEditor` plus `forceParsing` (see the doc comments in `tests/editor/helpers.ts`).
