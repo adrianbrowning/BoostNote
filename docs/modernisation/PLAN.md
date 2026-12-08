@@ -149,7 +149,7 @@ returns `{ view, setDoc(doc, { preserveSelection }), setReadOnly, setTheme, focu
   allow-list that markdown-it reads as inline HTML inside prose (`<x-tag />`, `</x-tag>` in a paragraph, list item
   or table cell) does not keep the construct source. The widget renders it as escaped text (`fragment.ts`
   `isOffListTag`, the `html_inline` rule; `standInHtml` writes it as text), never as markup, so the preview
-  shows the tag while the export (sanitize-html) drops it and keeps its text. The allow-list and export
+  shows the tag while the export (sanitize-html) drops an ordinary tag and keeps its text; for `<script>`, `<style>`, `<textarea>`, `<option>` and `<xmp>` (`HTML_POLICY.nonTextTags`) the export also drops the text between the tags. The allow-list and export
   configuration are unchanged; an off-list tag that starts an HTML block still keeps the construct source.
   `htmlConstructs` (`live-preview/html-blocks.ts`) finds the constructs; its JSDoc is the one place that holds the
   exact rules (a stand-in for markdown-it's HTML whose tags it reads as the browser's tokenizer does, a scan per

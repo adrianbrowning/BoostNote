@@ -3,7 +3,7 @@ import { forceParsing } from '@codemirror/language'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import type { LivePreviewEditor } from '../../src/editor/index.ts'
-import { buildPreviewWidgets } from '../../src/editor/live-preview/blocks.ts'
+import { buildPreviewWidgets, previewWidgets } from '../../src/editor/live-preview/blocks.ts'
 import { decorationList, growthRatio, markdownState, mountEditor, widgets } from './helpers.ts'
 
 const details = (summary: string, body: string) => `<details>\n<summary>${summary}</summary>\n\n${body}\n\n</details>`
@@ -22,13 +22,47 @@ describe('off-list inline tags in the prose of an HTML block widget', () => {
     expect(found[0]).toMatchObject({ block: true, text: SIMPLE })
   })
 
+  const expectWidgetOver = (section: string) => {
+    const found = widgets(`${section}\n\nafter‸`)
+    expect(found).toHaveLength(1)
+    expect(found[0]).toMatchObject({ block: true, text: section })
+  }
+
   it.each([
     ['a paragraph', 'Text <x-tag>placeholder</x-tag> more.'],
     ['a list item', '- item <x-tag /> here'],
     ['a table cell', '| h |\n| - |\n| <x-tag /> |'],
     ['a closing tag alone', 'Text </x-tag> more.'],
+    ['a paragraph that starts with an off-list tag and has text after it', '<x-tag /> renders the form.'],
+    ['a later paragraph line that starts with an off-list tag and has text after it', 'Text\n<x-tag /> more'],
+    ['an upper-case tag with a quoted attribute holding >', 'Text <AuthCard title="a > b" /> more.'],
+    ['emphasis', '**bold <x-tag /> text**'],
+    ['link text', '[link <x-tag />](https://e.com)'],
   ])('renders a details whose %s holds an off-list tag', (_name, body) => {
-    expect(widgets(`${details('a', body)}\n\nafter‸`)).toHaveLength(1)
+    expectWidgetOver(details('a', body))
+  })
+
+  it.each([
+    ['a div', '<div>\n\nText <x-tag /> more.\n\n</div>'],
+    ['a section', '<section>\n\nText <x-tag /> more.\n\n</section>'],
+    ['a table', '<table>\n<tr>\n<td>\n\nText <x-tag /> more.\n\n</td>\n</tr>\n</table>'],
+  ])('renders %s whose prose holds an off-list tag', (_name, section) => {
+    expectWidgetOver(section)
+  })
+
+  it('keeps a div that holds an off-list tag in its HTML block lines as source', () => {
+    expect(widgets('<div>\n<x-tag />\n</div>\n\nafter‸')).toEqual([])
+  })
+
+  it('writes an upper-case off-list tag with attributes as a text node', () => {
+    const mounted = mountEditor(`${details('a', 'Text <AuthCard title="a > b" /> more.')}\n\nafter`)
+    editor = mounted.editor
+    const block = mounted.parent.querySelector('.cm-lp-html-block')
+    expect(block?.querySelector('authcard')).toBeNull()
+    const walker = document.createTreeWalker(block as Node, NodeFilter.SHOW_TEXT)
+    const texts: string[] = []
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) texts.push(node.textContent ?? '')
+    expect(texts.join('')).toContain('<AuthCard title="a > b" />')
   })
   it.each([
     ['a paragraph continuation line', 'Text\n<x-tag />\nmore'],
@@ -40,8 +74,19 @@ describe('off-list inline tags in the prose of an HTML block widget', () => {
     ['a block-name tag indented four columns after a paragraph line', 'Text\n    <search />'],
     ['a block-name tag indented four columns past a list item content', '- item\n      <search />'],
     ['a block-name tag after a tab after a paragraph line', 'Text\n\t<search />'],
+    ['a block-name tag seven spaces under an ordered item', '1. item\n       <search />'],
   ])('renders a details whose %s holds an off-list tag alone', (_name, body) => {
-    expect(widgets(`${details('a', body)}\n\nafter‸`)).toHaveLength(1)
+    expectWidgetOver(details('a', body))
+  })
+
+  it.each([
+    ['a block-name tag after a tab after a list item', '- item\n\t<search />'],
+    ['a block-name tag after a tab after an ordered item', '1. item\n\t<search />'],
+    ['a block-name tag six spaces under an ordered item', '1. item\n      <search />'],
+    ['a tag alone after an ordered marker other than 1 in a list item', '- a\n2. <x-tag />'],
+    ['a tag alone after an ordered marker other than 1 in a quote', '> a\n2. <x-tag />'],
+  ])('keeps %s as source', (_name, body) => {
+    expect(widgets(`${details('a', body)}\n\nafter‸`)).toEqual([])
   })
 
   it('keeps a block-name tag indented under four columns past a list item content as source', () => {
@@ -89,7 +134,7 @@ describe('off-list inline tags in the prose of an HTML block widget', () => {
     editor = mounted.editor
     forceParsing(mounted.editor.view, mounted.editor.view.state.doc.length, 1e9)
     const state = mounted.editor.view.state
-    const sources = decorationList(buildPreviewWidgets(state)).map((range) => state.sliceDoc(range.from, range.to))
+    const sources = decorationList(state.field(previewWidgets)).map((range) => state.sliceDoc(range.from, range.to))
     expect(sources).toEqual(blocks)
   }, 25_000)
 
@@ -163,21 +208,25 @@ describe('off-list inline tags in the prose of an HTML block widget', () => {
   )
 
   it.each([
-    ['a nested quote', '> '],
-    ['a nested list item', '- '],
+    ['a nested quote', (size: number) => '> '.repeat(size)],
+    ['a list item holding a nested quote', (size: number) => `- ${'> '.repeat(size)}`],
   ])(
     'builds widgets for many lazy continuation lines of %s with off-list tags in linear time',
     (_name, marker) => {
+      const counts: Record<number, number> = {}
       const ratio = growthRatio(
-        (size) =>
-          markdownState(
-            `${details('a', `${marker.repeat(size)}text\n${'<x-tag /> more\n'.repeat(size)}`)}\n\nafter‸`,
+        (size) => ({
+          state: markdownState(
+            `${details('a', `${marker(size)}text\n${'<x-tag /> more\n'.repeat(size)}`)}\n\nafter‸`,
           ).update({}).state,
-        (state) => {
-          decorationList(buildPreviewWidgets(state))
+          size,
+        }),
+        ({ size, state }) => {
+          counts[size] = decorationList(buildPreviewWidgets(state)).length
         },
         500,
       )
+      expect(Object.values(counts)).toEqual([1, 1])
       expect(ratio).toBeLessThan(8)
     },
     25_000,
