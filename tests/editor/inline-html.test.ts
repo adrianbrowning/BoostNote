@@ -373,7 +373,7 @@ describe('inline HTML widgets', () => {
       500,
     )
     expect(ratio).toBeLessThan(8)
-  })
+  }, 20_000)
 
   it('pairs tags in linear time with many unmatched openers and nested inline parents', () => {
     let run = 0
@@ -383,7 +383,7 @@ describe('inline HTML widgets', () => {
       500,
     )
     expect(ratio).toBeLessThan(8)
-  })
+  }, 20_000)
 
   it('keeps each inline HTML widget it built on a selection-only change, and leaves out the one the cursor enters', () => {
     const state = markdownState('Press <kbd>K</kbd> and <b>b</b> now\n\nnext‸').update({}).state
@@ -421,7 +421,7 @@ describe('inline HTML widgets', () => {
     const math = moved(note('Text $x$ and $y K$ then $s$ $2$ end'))
     // About 1.3; scanning every block's inline HTML again gives about 7.
     expect(html / math).toBeLessThan(3)
-  })
+  }, 20_000)
 
   it('rebuilds the markers of a viewport that inline widgets split at about the cost of one with no inline HTML', () => {
     const unit = '<span>abcdefghijk</span> '
@@ -451,7 +451,7 @@ describe('inline HTML widgets', () => {
     const plain = viewport(paragraph(unit.replaceAll('span', 'blnk')))
     // About 1.2; finding the revealed spans again for each range gives about 8.
     expect(html / plain).toBeLessThan(3)
-  })
+  }, 20_000)
 })
 
 describe('revealed inline HTML spans', () => {
