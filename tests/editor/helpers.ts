@@ -100,9 +100,23 @@ export function runCommand(state: EditorState, command: StateCommand): EditorSta
 }
 
 /**
+ * `ratio()`, measured again while it is at or over `bound` (three tries in all), and the lowest of the tries. On a busy
+ * CI runner a timing ratio of fast work can come out over its bound now and then (ubuntu-latest: 7 of 416 growth
+ * ratios on a first try, every one under the bound on the next), while work that really grows comes out over it on
+ * every try.
+ */
+export function lowestRatio(ratio: () => number, bound: number): number {
+  let lowest = ratio()
+  for (let tries = 1; tries < 3 && lowest >= bound; tries++) lowest = Math.min(lowest, ratio())
+  return lowest
+}
+
+/**
  * How many times longer `timed` takes on `setup(4 * n)` than on `setup(n)`: linear work gives about 4,
  * quadratic about 16. `setup` runs outside the timing and afresh for every run, so nothing cached by an
- * earlier run is timed; each size takes the best of seven runs, after one warm-up run, so runner noise does not push linear work over the bound.
+ * earlier run is timed; each size takes the best of seven runs, after one warm-up run, and a ratio of 8 or more
+ * (the bound the growth tests assert) is measured again (`lowestRatio`), so runner noise does not push linear work over
+ * the bound.
  */
 export function growthRatio<T>(setup: (n: number) => T, timed: (input: T) => void, n: number): number {
   const best = (size: number) => {
@@ -116,5 +130,5 @@ export function growthRatio<T>(setup: (n: number) => T, timed: (input: T) => voi
     return min
   }
   timed(setup(n))
-  return best(4 * n) / best(n)
+  return lowestRatio(() => best(4 * n) / best(n), 8)
 }

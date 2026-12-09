@@ -8,7 +8,7 @@ import { freshBlockReadings, heldBlockReadings, walkedBlocks } from '../../src/e
 import { buildMarkerDecorations } from '../../src/editor/live-preview/markers.ts'
 import { editorFocusTracking } from '../../src/editor/live-preview/selection.ts'
 import { InlineHtmlWidget } from '../../src/editor/live-preview/widgets.ts'
-import { decorationList, growthRatio, hidden, markdownState, widgets } from './helpers.ts'
+import { decorationList, growthRatio, hidden, lowestRatio, markdownState, widgets } from './helpers.ts'
 
 describe('inline HTML widgets', () => {
   const inline = (doc: string, extensions: Extension = []) =>
@@ -416,11 +416,10 @@ describe('inline HTML widgets', () => {
       }
       return best
     }
-    const html = moved(note(block))
     // A note of as many blocks and widgets with no inline HTML: each span is an inline math widget instead.
-    const math = moved(note('Text $x$ and $y K$ then $s$ $2$ end'))
+    const ratio = lowestRatio(() => moved(note(block)) / moved(note('Text $x$ and $y K$ then $s$ $2$ end')), 3)
     // About 1.3; scanning every block's inline HTML again gives about 7.
-    expect(html / math).toBeLessThan(3)
+    expect(ratio).toBeLessThan(3)
   }, 20_000)
 
   it('rebuilds the markers of a viewport that inline widgets split at about the cost of one with no inline HTML', () => {
@@ -445,12 +444,11 @@ describe('inline HTML widgets', () => {
       }
       return best
     }
-    const html = viewport(paragraph(unit))
     // The same tree, as each tag is still an `HTMLTag` of the same length, and no span to find: `blnk` is off the
     // allow-list.
-    const plain = viewport(paragraph(unit.replaceAll('span', 'blnk')))
+    const ratio = lowestRatio(() => viewport(paragraph(unit)) / viewport(paragraph(unit.replaceAll('span', 'blnk'))), 3)
     // About 1.2; finding the revealed spans again for each range gives about 8.
-    expect(html / plain).toBeLessThan(3)
+    expect(ratio).toBeLessThan(3)
   }, 20_000)
 })
 
