@@ -14,7 +14,7 @@
   "private": true,
   "packageManager": "pnpm@10.34.5",
   "engines": {
-    "node": ">=24.3.0"
+    "node": ">=26.0.0"
   },
   "main": "src/main/index.js",
   "bin": {
