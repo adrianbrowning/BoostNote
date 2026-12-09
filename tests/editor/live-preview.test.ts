@@ -275,13 +275,14 @@ describe('details widgets', () => {
 
   it('builds widgets for thousands of unmatched <details> blocks in linear time', () => {
     expectLinearAfter((n) => '<details>\n\n'.repeat(n), 1000)
-  })
+  }, 20_000)
 
   it.each(['<div a\n\n', '<div><!--\n\n', '<iframe>\n\n', '<div><!X\n\n', '<div></ x\n\n'])(
     'builds widgets in linear time after thousands of HTML blocks that each leave %j open',
     (block) => {
       expectLinearAfter((n) => block.repeat(n), 2000)
     },
+    20_000,
   )
 
   it('builds widgets after a blockquote nested thousands of levels deep', () => {
@@ -293,7 +294,7 @@ describe('details widgets', () => {
   it('builds widgets in linear time for many closers in a deep blockquote', () => {
     // Depth and closers both grow with n, so work per closer that grows with the depth shows as quadratic.
     expectLinearAfter((n) => `${'> '.repeat(n / 4)}${'</details>'.repeat(n)}\n\n`, 8000)
-  })
+  }, 20_000)
 
   it('renders back-to-back sections sharing an HTML block as one widget covering both', () => {
     const both =

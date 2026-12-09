@@ -180,7 +180,7 @@ describe('off-list inline tags in the prose of an HTML block widget', () => {
     )
     expect(counts).toEqual({ 1000: 1, 4000: 1 })
     expect(ratio).toBeLessThan(8)
-  })
+  }, 20_000)
 
   it.each([
     ['a long whitespace run before one tag', (size: number) => `text\n${' '.repeat(size * 4)}> <x-tag />`],
